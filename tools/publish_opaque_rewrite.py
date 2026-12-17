@@ -42,7 +42,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from opaque_ids import (MAP_PATH, STRUCTURE_PRIVATE, private_names, load as load_ids,  # noqa: E402
-                        needs_id)
+                        needs_id, admin_only_slug)
 
 TEXT_SUFFIXES = (".json", ".xml", ".js", ".html", ".css", ".txt", ".md")
 ID_PREFIX = "id:"
@@ -184,6 +184,14 @@ def main(argv=None) -> int:
                 titles[s] = g["title"]
 
     if not args.report:
+        catalog = os.path.join(args.staged, "data", "library.json")
+        if os.path.isfile(catalog):
+            with open(catalog, encoding="utf-8") as source:
+                library = json.load(source)
+            library["granthas"] = [g for g in library["granthas"]
+                                   if not admin_only_slug(g.get("path", ""))]
+            with open(catalog, "w", encoding="utf-8") as dest:
+                json.dump(library, dest, ensure_ascii=False, indent=2)
         tax = os.path.join(args.staged, "data", "taxonomy.json")
         if os.path.exists(tax):
             print("taxonomy.json: removed %d private subtree(s)" % prune_taxonomy(tax))
@@ -220,7 +228,7 @@ def main(argv=None) -> int:
                            "admin/config/opaque_ids.json, which does not publish."),
                "works": {}}
     for slug, oid in mapping.items():
-        if oid.startswith("tree"):
+        if oid.startswith("tree") or admin_only_slug(slug):
             continue
         display["works"][ID_PREFIX + oid] = display_entry(slug, oid, titles)
     out = os.path.join(args.staged, "data", "display.json")

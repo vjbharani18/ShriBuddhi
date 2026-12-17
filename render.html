@@ -46,6 +46,7 @@
      pages, which use a different palette and cannot load main.css. -->
 <link rel="stylesheet" href="css/intellisense.css?v=3">
 <link rel="stylesheet" href="css/footnotes.css?v=2">
+<link rel="stylesheet" href="css/word-exploration.css?v=1">
 <!-- In-place editing of content/reader.json for a super admin. -->
 <link rel="stylesheet" href="css/content-inline.css?v=1">
 <!-- The guided walkthrough, offered once on a first visit and reopenable
@@ -566,6 +567,10 @@
        past a full screen of buttons to reach verse 1. Collapsed on narrow
        screens, open on wide ones -- see dgeRenderCommentaryBar. -->
   <details id="commentaryAvailableBar" class="dge-cbar" style="display:none"></details>
+  <div id="wordExploreBar" class="dge-word-explore-bar">
+    <button type="button" id="wordExploreToggle" aria-pressed="false" aria-describedby="wordExploreHint">Explore words</button>
+    <span id="wordExploreHint">Select a word or phrase, then choose Find occurrences to search the library.</span>
+  </div>
   <div class="shloka-list" id="shlokaList"></div>
   <!-- Legend for the धातु/कोश word marks (highlight-words.js). Rendered only
        once a page actually carries marks, so a text with none stays clean. -->
@@ -1448,7 +1453,7 @@
 <!-- changes any js/*.js file — otherwise phones/GitHub Pages CDN can keep -->
 <!-- serving an old cached copy of a script indefinitely. -->
 <script src="js/shortcuts.js?v=4.83.0"></script>
-<script src="js/config.js?v=4.85.0"></script>
+<script src="js/config.js?v=4.85.1"></script>
 <script src="js/state.js?v=4.60.6"></script>
 <!-- Canonical state accessor layer (section 33) over the globals state.js
      seeds above — read-only, additive, defines no new storage. -->
@@ -1458,7 +1463,8 @@
 <script src="js/modals.js?v=4.79.0"></script>
 <!-- Must load, and register its selectionchange listener, before ai.js --
      see selection-modes.js's own header comment for why. -->
-<script src="js/selection-modes.js?v=1"></script>
+<script src="js/selection-modes.js?v=2"></script>
+<script src="js/word-exploration.js?v=1"></script>
 <script src="js/transliteration.js?v=4.78.0"></script>
 <script src="js/onboarding.js?v=1"></script>
 <script src="js/gemini.js?v=4.60.6"></script>
@@ -1491,11 +1497,11 @@
 <script src="js/vyakarana-runtime.js?v=1.0.0"></script>
 <script src="js/highlight-words.js?v=1.0.0"></script>
 <script src="js/pratika.js?v=1.0.0"></script>
-<script src="js/reference-links.js?v=1.0.0"></script>
+<script src="js/reference-links.js?v=1.0.1"></script>
 <script src="js/commentary-sandhi.js?v=1.0.0"></script>
 <script src="js/book-builder.js?v=1.0.0"></script>
 <script src="js/book-ui.js?v=1.0.0"></script>
-<script src="js/ai.js?v=4.86.0"></script>
+<script src="js/ai.js?v=4.86.1"></script>
 <script src="js/genie.js?v=1"></script>
 <script src="js/sandhi.js?v=1"></script>
 <script src="js/subanta-steps.js?v=1"></script>
@@ -1563,7 +1569,7 @@
 <script src="js/entity-linker.js?v=1.0.0"></script>
 <!-- Marks each verse that other texts discuss, from the backlinks index.
      Fetches one small index and stops if this grantha is not cited. -->
-<script src="js/backlinks.js?v=4.64.0"></script>
+<script src="js/backlinks.js?v=4.64.1"></script>
 <script src="js/content-inline.js?v=2"></script>
 <script src="js/dge-shell.js?v=1"></script>
 <script src="js/dge-nav-rail.js?v=5"></script>

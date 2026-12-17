@@ -99,12 +99,14 @@ def main(argv=None):
                     help="root to scan (default: the whole repository)")
     ap.add_argument("--max-report", type=int, default=15)
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--strict", action="store_true",
+                    help="parse every published JSON including reference sidecars; fail unreadable or malformed files")
     args = ap.parse_args(argv)
 
     root = Path(args.data)
     if not root.is_dir():
         print(f"no corpus at {root}")
-        return 0
+        return 2 if args.strict else 0
 
     files = hits = 0
     offenders = []
@@ -124,18 +126,24 @@ def main(argv=None):
         rel = p.relative_to(root)
         if rel.parts and rel.parts[0] in NOT_PUBLISHED:
             continue
-        if any(part in SKIP_DIRS for part in rel.parts[:-1]):
+        if not args.strict and any(part in SKIP_DIRS for part in rel.parts[:-1]):
             continue
         files += 1
         try:
             raw = p.read_bytes()
-        except OSError:
+        except OSError as exc:
+            if args.strict:
+                hits += 1
+                offenders.append((rel.as_posix(), [("$", f"cannot read: {exc}")]))
             continue
-        if not any(n in raw for n in needles):
+        if not args.strict and not any(n in raw for n in needles):
             continue
         try:
             doc = json.loads(raw.decode("utf-8"))
-        except Exception:
+        except (UnicodeDecodeError, ValueError) as exc:
+            if args.strict:
+                hits += 1
+                offenders.append((rel.as_posix(), [("$", f"invalid JSON: {exc}")]))
             continue
         found = scan(doc)
         if found:

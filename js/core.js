@@ -103,6 +103,10 @@ window.dgeForceRefreshContent = function() {
    copy of them left in the codebase now that everything else has moved.
    ========================================================================= */
 const DGE_LEGACY_SLUGS = {
+  // The pinned search index and older bookmarks still use this shelf name.
+  // Keep the work/layer suffix intact; missing or reorganized works are
+  // reported by verify_release_targets.py rather than guessed here.
+  'DvaitaVedanta':          'Tattvavada',
   'ancillary/shiksha':      'vedanga/shiksha',
   'ancillary/pratishakhya': 'vedanga/shiksha/pratishakhya',
   'ancillary/vyakarana':    'vedanga/vyakarana',
@@ -1386,16 +1390,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // control -- the underlying data.json is still a public static file on
     // GitHub Pages, same caveat as admin-gate.js -- but the app itself
     // won't show it.
-    if (entry && entry.hidden) {
-      const isAdmin = localStorage.getItem('acharyaAuthorized') === 'true' ||
-                       localStorage.getItem('is_superadmin') === 'true';
-      if (!isAdmin) {
+    if (typeof dgeIsAdminOnlyGrantha === 'function'
+        ? dgeIsAdminOnlyGrantha(entry || { path: slug })
+        : entry && entry.hidden) {
         const titleEl = document.getElementById('stotraTitle');
         const cardEl = document.getElementById('shlokaList');
         if (titleEl) titleEl.innerText = 'Restricted';
         if (cardEl) cardEl.innerText = 'This section is not available.';
         return;
-      }
     }
 
     // The go-live shelf, on a DIRECT link. dgeIsHiddenPath keeps an
@@ -1493,6 +1495,7 @@ document.addEventListener('DOMContentLoaded', () => {
           await dgeApplyLayerStitching(slug);
         }
         initApp();
+        if (typeof window.dgeBacklinksStart === 'function') window.dgeBacklinksStart();
         // ?libraryPath= is handled once, right after URL parsing near the
         // top of this function (see that comment) -- moved there 30 Sep
         // 2026 so an early return above (grantha not yet in the library,
@@ -1762,9 +1765,17 @@ function dgeResolveQuickJumpTarget(target) {
       const verseWanted = hash >= 0 ? String(target.vedicId).slice(hash + 1) : null;
       const inUnit = keys.filter(k => stotraData.shlokas[k].unitId === unitWanted);
       if (inUnit.length) {
-        targetId = (verseWanted && inUnit.find(k => String(stotraData.shlokas[k].unitNo) === verseWanted))
-          || (verseWanted && /^\d+$/.test(verseWanted) && inUnit[parseInt(verseWanted, 10) - 1])
-          || inUnit[0];
+        if (verseWanted !== null) {
+          targetId = inUnit.find(k => String(stotraData.shlokas[k].unitNo) === verseWanted);
+          // Positional references are valid only for an entirely unnumbered
+          // unit. Never turn a missing numbered verse into a different verse.
+          const unnumbered = inUnit.every(k => stotraData.shlokas[k].unitNo == null);
+          if (!targetId && unnumbered && /^[1-9]\d*$/.test(verseWanted)) {
+            targetId = inUnit[Number(verseWanted) - 1];
+          }
+        } else {
+          targetId = inUnit[0];
+        }
       }
     }
   }

@@ -63,6 +63,7 @@
   /* The page this reference opens. Relative to render.html, which is where
      the reader lives. */
   function hrefFor(ref) {
+    if (!ref || ref.i == null || !String(ref.i).trim()) return '';
     if (ref.t === 'dhatu') return 'vyakarana/prakriya.html#' + encodeURIComponent(ref.i);
     if (ref.t === 'sutra') return 'vyakarana/ashtadhyayi.html#' + encodeURIComponent(ref.i);
     if (ref.t === 'kosha') {
@@ -104,7 +105,7 @@
     for (var r = 0; r < refs.length; r++) {
       var ref = refs[r];
       var a = ref.w && ref.w[0], b = ref.w && ref.w[1];
-      if (!(a >= 0) || !(b > a) || b > words.length) continue;
+      if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b <= a || b > words.length) continue;
       var href = hrefFor(ref);
       var title = titleFor(ref);
       for (var i = a; i < b; i++) {
@@ -124,7 +125,15 @@
         // "preserve source text" requirement) — and so a bug report can quote
         // exactly which characters were claimed.
         if (ref.s && ref.s.length === 2) el.setAttribute('data-ref-span', ref.s[0] + ':' + ref.s[1]);
-        if (href) el.setAttribute('data-ref-href', href);
+        if (href) {
+          el.setAttribute('data-ref-href', href);
+          // One keyboard stop per citation, even when its span has many words.
+          if (i === a) {
+            el.setAttribute('role', 'link');
+            el.setAttribute('tabindex', '0');
+            el.setAttribute('aria-label', title);
+          }
+        }
         el.setAttribute('title', title);
         n++;
       }
@@ -139,7 +148,7 @@
   }
 
   function markCard(card) {
-    if (!card || !enabled()) return 0;
+    if (!card || !enabled() || !window.dgeReferences) return 0;
     if (card.getAttribute('data-refs-done') === '1') return 0;
     var unitId = unitIdOf(card);
     if (!unitId) return 0;
@@ -168,7 +177,8 @@
 
   /* One delegated listener. A citation can run over several words and every
      one of them carries the target, so a tap anywhere in the span works. */
-  document.addEventListener('click', function (e) {
+  function followReference(e) {
+    if (!enabled()) return;
     var el = e.target && e.target.closest ? e.target.closest('.dge-ref') : null;
     if (!el) return;
     var href = el.getAttribute('data-ref-href');
@@ -176,5 +186,9 @@
     e.preventDefault();
     e.stopPropagation();
     window.open(href, '_blank', 'noopener');
+  }
+  document.addEventListener('click', followReference);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.repeat) followReference(e);
   });
 })();

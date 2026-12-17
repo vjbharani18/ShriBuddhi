@@ -54,17 +54,19 @@ describe('the switch itself', () => {
     assert.equal(load({ corpusBase: 'https://x/corpusFile' }).w.dgeCorpusProxyOn(), true);
   });
 
-  test('off, the request is exactly what the reader made before — same URL, same cache-buster', async () => {
+  test('static reads use a stable URL and revalidate cached content', async () => {
     const { w, calls } = load();
     await w.dgeFetchCorpus('data/DvaitaVedanta/Itara/Kavya/sumadhva_vijaya/data.json');
     assert.equal(calls.length, 1);
-    assert.match(calls[0].url, /^data\/DvaitaVedanta\/Itara\/Kavya\/sumadhva_vijaya\/data\.json\?t=\d+$/);
-    assert.deepEqual(Object.keys(calls[0].init), [], 'no init options beyond the URL');
+    assert.equal(calls[0].url, 'data/DvaitaVedanta/Itara/Kavya/sumadhva_vijaya/data.json');
+    assert.equal(calls[0].init.cache, 'no-cache');
+    await w.dgeFetchCorpus('data/DvaitaVedanta/Itara/Kavya/sumadhva_vijaya/data.json');
+    assert.equal(calls[1].url, calls[0].url);
   });
 
   test('off, a URL that already has a query gets & rather than a second ?', async () => {
     const { w, calls } = load();
-    await w.dgeFetchCorpus('data/x/data.json?v=2');
+    await w.dgeFetchCorpus('data/x/data.json?v=2', { bust: true });
     assert.match(calls[0].url, /^data\/x\/data\.json\?v=2&t=\d+$/);
   });
 

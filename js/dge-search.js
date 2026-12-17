@@ -380,6 +380,7 @@
     var isOutOfScope = function (gi) {
       var slug = self.granthas[gi] && self.granthas[gi].slug;
       if (!slug) return false;
+      if (opts.acceptGrantha && !opts.acceptGrantha(slug)) return true;
       if (includePrefixes.length && !slugInPrefixes(slug, includePrefixes)) return true;
       return excludePrefixes.length ? slugInPrefixes(slug, excludePrefixes) : false;
     };
@@ -563,6 +564,7 @@
     var isOutOfScope = function (gi) {
       var slug = self.granthas[gi] && self.granthas[gi].slug;
       if (!slug) return false;
+      if (opts.acceptGrantha && !opts.acceptGrantha(slug)) return true;
       if (includePrefixes.length && !slugInPrefixes(slug, includePrefixes)) return true;
       return excludePrefixes.length ? slugInPrefixes(slug, excludePrefixes) : false;
     };
@@ -920,6 +922,7 @@
         var isOutOfScope = function (gik) {
           var slug = self.granthas[+gik] && self.granthas[+gik].slug;
           if (!slug) return false;
+      if (opts.acceptGrantha && !opts.acceptGrantha(slug)) return true;
           if (includePrefixes.length && !slugInPrefixes(slug, includePrefixes)) return true;
           return excludePrefixes.length ? slugInPrefixes(slug, excludePrefixes) : false;
         };

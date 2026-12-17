@@ -28,6 +28,7 @@ import json
 import os
 import re
 import time
+from urllib.parse import urlsplit
 
 # The value is a plain quoted string in both files.
 ASSIGNMENT = re.compile(
@@ -55,17 +56,33 @@ def main(argv=None) -> int:
     ap.add_argument("--base", required=True, help="the new base URL the client reads from")
     ap.add_argument("--prefix", required=True, help="the bucket prefix it was written to")
     ap.add_argument("--data-sha", required=True)
+    ap.add_argument("--build-id", default="", help="hash of corpus, generator and build options")
     ap.add_argument("--root", default=".", help="the checkout to write into")
     args = ap.parse_args(argv)
 
-    total = 0
+    parsed = urlsplit(args.base)
+    if (parsed.scheme != "https" or not parsed.netloc or parsed.query or parsed.fragment
+            or not args.prefix.startswith("search_index/")
+            or not parsed.path.endswith("/" + args.prefix)
+            or re.search(r"[\s'\"\\]", args.base)):
+        ap.error("--base must be an HTTPS URL ending in the nonempty --prefix")
+    if args.build_id and not re.fullmatch(r"[0-9a-f]{64}", args.build_id):
+        ap.error("--build-id must be a SHA-256 hash")
+
+    # Validate every target before changing any file or recording published
+    # state. A missing/renamed assignment must not produce a false success.
+    pending = []
     for name in TARGETS:
         path = os.path.join(args.root, name)
-        if not os.path.exists(path):
-            print("  %s is not in this checkout -- skipped" % name)
-            continue
-        before = open(path, encoding="utf-8").read()
+        with open(path, encoding="utf-8") as handle:
+            before = handle.read()
+        if len(ASSIGNMENT.findall(before)) != 1:
+            raise ValueError(f"Expected exactly one search-index assignment in {name}")
         after, changed = point(before, args.base)
+        pending.append((name, path, after, changed))
+
+    total = 0
+    for name, path, after, changed in pending:
         if changed:
             open(path, "w", encoding="utf-8").write(after)
             total += changed
@@ -80,6 +97,7 @@ def main(argv=None) -> int:
                         "a new one rather than overwriting this one, so there is nothing to "
                         "invalidate and no pin to bump."),
             "data_sha": args.data_sha,
+            "build_id": args.build_id,
             "prefix": args.prefix,
             "base": args.base,
             "published_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

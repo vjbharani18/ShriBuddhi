@@ -51,12 +51,19 @@
 
   let shard = null;          // { sources, units, odd } for the current grantha
   let titles = {};
+  const canonical = slug => typeof window.dgeUpgradeLegacySlug === 'function'
+    ? window.dgeUpgradeLegacySlug(slug) : slug;
 
   function loadShard(slug) {
     return loadIndex().then(function (ix) {
-      if (!ix || !ix.cited || !(slug in ix.cited)) return null;
+      if (!ix || !ix.cited) return null;
+      // Older indexes can still name a shelf by its former path. Keep the
+      // original key for the shard filename, but compare canonical routes.
+      const key = Object.prototype.hasOwnProperty.call(ix.cited, slug) ? slug
+        : Object.keys(ix.cited).find(k => canonical(k) === canonical(slug));
+      if (!key) return null;
       titles = ix.titles || {};
-      return fetch(url(slug.replace(/\//g, '__') + '.json'), { cache: 'force-cache' })
+      return fetch(url(key.replace(/\//g, '__') + '.json'), { cache: 'force-cache' })
         .then(r => (r.ok ? r.json() : null)).catch(() => null);
     });
   }
@@ -67,7 +74,7 @@
   function citationsFor(unit) {
     if (!shard) return [];
     const out = [];
-    (shard.units[unit] || []).forEach(function (i) {
+    ((shard.units || {})[unit] || []).forEach(function (i) {
       const s = shard.sources[i];
       if (s) out.push({ slug: s, unit: unit, note: 'comments_on' });
     });
@@ -100,7 +107,7 @@
       '<button class="dge-si-x" data-bl-close aria-label="Close">✕</button></div>' +
       '<div class="dge-si-row"><b>व्याख्यातारः</b></div>' +
       rows.map(function (r) {
-        return '<a class="dge-bl-item" href="render.html?path=' + encodeURIComponent(r.slug) +
+        return '<a class="dge-bl-item" href="render.html?path=' + encodeURIComponent(canonical(r.slug)) +
                '&jumpVedicId=' + encodeURIComponent(r.unit) + '">' +
                '<span class="dge-bl-name">' + esc(tr(label(r.slug))) + '</span>' +
                (r.note && r.note !== 'comments_on'
@@ -138,18 +145,27 @@
     if (!data || !data.shlokas) return;
     document.querySelectorAll('#shlokaList .shloka-card').forEach(function (card) {
       if (card.querySelector('.dge-bl-mark')) return;
-      const n = card.id.split('-')[1];
+      const n = card.id.slice('shloka-'.length);
       const sh = data.shlokas[n];
-      const unit = sh && sh.vedicId;
+      // Backlinks use data-side identities, not necessarily the displayed
+      // reference. Nested verses have a chapter id plus an explicit number.
+      const candidates = sh ? [sh.unitId && sh.unitNo ? sh.unitId + '#' + sh.unitNo : '',
+        sh.unitId, sh.vedicId] : [];
+      const unit = candidates.find(id => id && citationsFor(id).length);
       if (!unit) return;
       const rows = citationsFor(unit);
       if (!rows.length) return;
       const row = card.querySelector('.shloka-main-row');
       if (!row) return;
       const mark = document.createElement('button');
+      mark.type = 'button';
       mark.className = 'dge-bl-mark';
       mark.dataset.unit = unit;
-      mark.title = rows.length + ' text(s) discuss this';
+      // A chapter-level annotation is not evidence about each individual
+      // verse. Keep its scope explicit when showing it on a nested card.
+      mark.title = rows.length + (sh.unitNo && unit === sh.unitId
+        ? ' text(s) cite this chapter' : ' text(s) discuss this passage');
+      mark.setAttribute('aria-label', mark.title);
       mark.innerHTML = '<span class="dge-bl-dot"></span>' + rows.length;
       row.appendChild(mark);
     });
@@ -157,11 +173,23 @@
   window.dgeDecorateBacklinks = decorate;
 
   /* -------------------------------------------------------------- boot --- */
+  let loadingSlug = null;
+  let pending = null;
+  let observer = null;
   function start() {
     const slug = window.currentGranthaSlug;
-    if (!slug) return;
-    loadShard(slug).then(function (s) {
-      if (!s || !s.units) return;
+    if (!slug) return Promise.resolve();
+    if (loadingSlug === slug) {
+      decorate();
+      return pending || Promise.resolve();
+    }
+    loadingSlug = slug;
+    shard = null;
+    close();
+    if (observer) { observer.disconnect(); observer = null; }
+    pending = loadShard(slug).then(function (s) {
+      if (window.currentGranthaSlug !== slug || loadingSlug !== slug) return;
+      if (!s || !Array.isArray(s.sources) || !s.units) return;
       shard = s;
       decorate();
       const list = document.getElementById('shlokaList');
@@ -170,12 +198,17 @@
       // which drops the marks; debounced because one rebuild fires many
       // mutations.
       let t = null;
-      new MutationObserver(function () {
+      observer = new MutationObserver(function () {
         clearTimeout(t);
         t = setTimeout(decorate, 120);
-      }).observe(list, { childList: true });
+      });
+      observer.observe(list, { childList: true });
     });
+    return pending;
   }
+  // Called by core after corpus normalization. A network load can take much
+  // longer than 400 ms; a one-shot timer must not decide backlink coverage.
+  window.dgeBacklinksStart = start;
 
   // currentGranthaSlug is set during initApp, after this script has parsed.
   if (document.readyState === 'loading') {

@@ -167,6 +167,15 @@ body.dge-app-view .shloka-card:not(.dge-card-expanded) .dge-dhatu-row { display:
    on top of the Genie sheet -- see that handler's own comment). Applied to
    the actual .dge-word span(s) the selection covered, so the reader still
    sees what's selected while the sheet is open. */
+@media (any-hover: hover) {
+  .dge-word:where(:hover) {
+    background-color: rgba(232, 178, 77, .24);
+    outline: 1px solid var(--accent-gold, #e8b24d);
+    border-radius: 3px;
+    cursor: pointer;
+  }
+}
+
 .dge-word-picked { background: var(--accent-glow, rgba(232, 178, 77, .4)); border-radius: 3px; box-shadow: 0 0 0 1px var(--accent-gold, #e8b24d); }
 
 /* core.js's dgeHighlightQueryOnLoad() -- marks the word(s) a reader just

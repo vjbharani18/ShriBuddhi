@@ -60,9 +60,18 @@ MAP_PATH = os.path.join("admin", "config", "opaque_ids.json")
 
 # Trees whose folder hierarchy reproduces a source website's own. The text
 # under them publishes; these paths do not.
-STRUCTURE_PRIVATE = (
+ADMIN_ONLY_TREES = (
     "data/darshana/vedanta/dvaita/DvaitaVedantaIn",
     "data/darshana/vedanta/dvaita/Anandamakaranda",
+)
+
+
+def admin_only_slug(slug):
+    path = "data/" + slug.removeprefix("data/").strip("/")
+    return any(path == root or path.startswith(root + "/") for root in ADMIN_ONLY_TREES)
+
+
+STRUCTURE_PRIVATE = ADMIN_ONLY_TREES + (
     "data/darshana/vedanta/vishishtadvaita/RamanujaMeghamala",
     # 1 Oct 2026 (the lead): Advaita Sharada must not publish its structure either. These are the
     # folders advaitasharada.sringeri.net was imported into (the registry's feeds list); the

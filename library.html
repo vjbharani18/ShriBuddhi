@@ -406,6 +406,8 @@ const LIB_READY_P = fetch('data/catalog-version.json?t=' + Date.now(), { cache: 
   (lib.granthas||[]).forEach(g => {
     if (!g.populated || g.hidden) return;
     const slug = String(g.path||'').replace(/^data\//,'').replace(/\/data\.json$/,'');
+    if (['darshana/vedanta/dvaita/DvaitaVedantaIn', 'darshana/vedanta/dvaita/Anandamakaranda']
+        .some(root => slug === root || slug.startsWith(root + '/'))) return;
     if (!slug || isHidden(slug) || !onShelf(slug)) return;
     insert(TREE, slug, g); n++;
   });

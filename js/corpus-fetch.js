@@ -110,8 +110,10 @@ window.DGE_VERSIONS['corpus-fetch.js'] = 'v1.0 (11 Sep 2026: corpusBase switch â
    * Fetch a grantha dataset. Returns a Response, so callers keep their own
    * res.ok / res.json() handling and their own retries.
    *
-   * `bust` (default true) is the cache-buster the static path has always
-   * used. The proxy does not get one: its responses are ETagged and marked
+   * Static reads revalidate a stable URL by default, allowing ETag/304
+   * reuse without serving an unchecked older text. `bust:true` explicitly
+   * requests a unique URL for editorial refreshes. The proxy does not get one:
+   * its responses are ETagged and marked
    * private, so a conditional request is both fresher and cheaper than a URL
    * the browser has never seen.
    */
@@ -155,8 +157,10 @@ window.DGE_VERSIONS['corpus-fetch.js'] = 'v1.0 (11 Sep 2026: corpusBase switch â
     const options = opts || {};
     const base = corpusBase();
     if (!base) {
-      const bust = options.bust === false ? '' : ((String(url).indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now());
-      return fetch(url + bust, options.init || {});
+      const bust = options.bust === true ? ((String(url).indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now()) : '';
+      const init = Object.assign({}, options.init || {});
+      if (options.bust !== false && !bust && !init.cache) init.cache = 'no-cache';
+      return fetch(url + bust, init);
     }
     const objectPath = window.dgeCorpusObjectPath(url);
     if (!objectPath) throw new Error('Not a corpus path: ' + url);

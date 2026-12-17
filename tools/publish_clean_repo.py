@@ -163,8 +163,8 @@ def walk(source: str):
             if any(fnmatch.fnmatch(name, g) for g in EXCLUDE_GLOBS):
                 continue
             full = os.path.join(root, name)
-            rel = os.path.relpath(full, source)
-            if rel.replace(os.sep, "/") in EXCLUDE_RELATIVE_FILES:
+            rel = os.path.relpath(full, source).replace(os.sep, "/")
+            if rel in EXCLUDE_RELATIVE_FILES:
                 continue
             yield full, rel
 
@@ -419,6 +419,11 @@ def main(argv=None) -> int:
         for rel, name, _ in left[:10]:
             print("    %-40s %s" % (rel[:40], name), file=sys.stderr)
         return 5
+
+    # Derive reader availability from the exact rewritten public tree, never
+    # from the workshop's private paths or an independently rebuilt index.
+    from build_release_descriptor import write_release
+    write_release(args.out)
 
     sha = commit(args.out, args.author, args.message)
     print("staged %d file(s) and made ONE commit with no parent: %s" % (n, sha[:12]))

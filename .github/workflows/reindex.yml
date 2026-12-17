@@ -45,10 +45,6 @@ on:
         required: true
         default: true
         type: boolean
-      include_kavya:
-        description: "Also index the Kavya corpus from the kavya-dist branch"
-        type: boolean
-        default: true
       commentaries:
         description: "Index the commentaries themselves (bhashya/artha) as well as the mula -- larger index"
         type: boolean
@@ -90,63 +86,49 @@ jobs:
           python-version: "3.11"
 
       # The nightly run is only worth its 25 minutes when something changed.
-      - name: Has data changed since the last publish?
+      - name: Have corpus, generator or options changed since the last publish?
         id: gate
         env:
           FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
           PROBE: ${{ github.event_name == 'workflow_dispatch' && inputs.probe }}
+          COMMENTARIES: ${{ inputs.commentaries }}
         run: |
           set -euo pipefail
-          DATA_SHA=$(git log -1 --format=%H -- data)
-          LAST=$(python3 -c "import json,os;p='admin/config/search-index.state.json';print(json.load(open(p)).get('data_sha','') if os.path.exists(p) else '')")
+          ARGS=(--out "$RUNNER_TEMP/search-build.json")
+          [ "$COMMENTARIES" = "true" ] && ARGS+=(--commentaries)
+          python3 tools/search_build_identity.py "${ARGS[@]}"
+          DATA_SHA=$(python3 -c "import json;print(json.load(open('$RUNNER_TEMP/search-build.json'))['data_sha'])")
+          BUILD_ID=$(python3 -c "import json;print(json.load(open('$RUNNER_TEMP/search-build.json'))['build_id'])")
+          LAST=$(python3 -c "import json,os;p='admin/config/search-index.state.json';print(json.load(open(p)).get('build_id','') if os.path.exists(p) else '')")
           echo "data_sha=$DATA_SHA" >> "$GITHUB_OUTPUT"
+          echo "build_id=$BUILD_ID" >> "$GITHUB_OUTPUT"
           if [ "$PROBE" = "true" ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "probe mode: nothing is built and nothing is published." >> "$GITHUB_STEP_SUMMARY"
-          elif [ "$FORCE" = "true" ] || [ "$DATA_SHA" != "$LAST" ]; then
+          elif [ "$FORCE" = "true" ] || [ "$BUILD_ID" != "$LAST" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "data unchanged since the last publish ($LAST) — nothing to rebuild." >> "$GITHUB_STEP_SUMMARY"
+            echo "corpus, generator and options unchanged ($LAST) — nothing to rebuild." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # The Kavya corpus is not in data -- it is 50 MB on the kavya-dist
-      # branch, served to the reader over jsDelivr. Checked out here so its
-      # 67,000 verses are searchable; slugs come out relative to the checkout,
-      # so they read kavya_alankara/<work>/<layer> exactly as if the corpus sat
-      # in data, and core.js sends a hit on one of those to the CDN.
-      - name: Fetch the Kavya corpus
-        if: steps.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.include_kavya)
-        run: |
-          # kavya-dist lives in THIS repo. It used to be fetched from the
-          # public Buddhi repo by URL, and that stopped working the day those
-          # branches were cleaned off Buddhi: "couldn't find remote ref
-          # kavya-dist", every night. The branch came across in the migration
-          # and origin is already authenticated by actions/checkout, so ask
-          # origin -- one less repo this has to be right about.
-          git fetch --depth=1 origin kavya-dist
-          rm -rf _kavya && mkdir -p _kavya
-          git --work-tree=_kavya checkout FETCH_HEAD -- kavya_alankara
-          du -sh _kavya
-
+      # Kavya has lived under data/kavya_alankara since 30 September.
+      # Do not fetch the obsolete branch or index a second copy of it.
       - name: Rebuild global search index
         if: steps.gate.outputs.run == 'true'
         run: |
           set -euo pipefail
-          ARGS=(--data data --out search_index)
-          [ -d _kavya ] && ARGS+=(--extra-data _kavya)
+          # Build into an empty directory so removed units and old shards
+          # cannot survive from the committed workshop index.
+          ARGS=(--data data --out "$RUNNER_TEMP/search-index")
           [ "${{ inputs.commentaries }}" = "true" ] && ARGS+=(--commentaries)
           # tools/, not the repo root -- and PYTHONPATH because the script
           # imports search_toolkit_pkg, which sits at the root rather than
           # beside it. Neither had ever been reached: every run so far died
           # at the Kavya fetch above.
           PYTHONPATH="$PWD" python3 tools/build_search_index.py "${ARGS[@]}"
-
-      - name: Put the Kavya checkout back
-        if: ${{ always() }}
-        run: |
-          git reset -q HEAD -- kavya_alankara 2>/dev/null || true
-          rm -rf _kavya kavya_alankara
+          cp "$RUNNER_TEMP/search-build.json" "$RUNNER_TEMP/search-index/build.json"
+          cp "$RUNNER_TEMP/search-index/backlinks.json" search_index/backlinks.json
 
       - name: Refresh library status snapshot
         if: steps.gate.outputs.run == 'true'
@@ -313,6 +295,7 @@ jobs:
           GOOGLE_APPLICATION_CREDENTIALS: /home/runner/.sa/key.json
           BUCKET: ${{ secrets.SEARCH_INDEX_BUCKET }}
           DATA_SHA: ${{ steps.gate.outputs.data_sha }}
+          BUILD_ID: ${{ steps.gate.outputs.build_id }}
         run: |
           set -euo pipefail
           test -n "$BUCKET" || { echo "::error::SEARCH_INDEX_BUCKET secret is not set"; exit 1; }
@@ -335,18 +318,20 @@ jobs:
             exit 1
           fi
 
-          BUILD="${DATA_SHA:0:12}"
+          # A rerun gets a fresh namespace even for identical inputs. Never
+          # overwrite bytes a reader may already have cached as immutable.
+          BUILD="${BUILD_ID}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           PREFIX="search_index/$BUILD"
           gcloud auth activate-service-account --key-file="$GOOGLE_APPLICATION_CREDENTIALS"
-          echo "uploading $(find search_index -type f | wc -l) files to gs://$BUCKET/$PREFIX/"
+          echo "uploading $(find "$RUNNER_TEMP/search-index" -type f | wc -l) files to gs://$BUCKET/$PREFIX/"
           # Immutable paths, so tell the browser it may keep them for a year.
           # NOTE: this step is continue-on-error, so a failure here does NOT
           # fail the job and the step still reports "success" in the API. Say
           # so in the summary, or a failed publish reads as a clean run --
           # which is exactly what happened on 22 Sep.
-          if ! gcloud storage rsync -r --delete-unmatched-destination-objects \
+          if ! gcloud storage rsync -r \
             --cache-control="public, max-age=31536000, immutable" \
-            search_index "gs://$BUCKET/$PREFIX"; then
+            "$RUNNER_TEMP/search-index" "gs://$BUCKET/$PREFIX"; then
             echo "::error::rsync to gs://$BUCKET/$PREFIX failed — nothing was published"
             # A 404 from GCS is deliberately ambiguous: it is returned both
             # when a bucket does not exist AND when the caller may not see
@@ -357,6 +342,9 @@ jobs:
             echo "PUBLISH FAILED: rsync to the bucket did not complete" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+          # Verify the public URL before publishing any usable pin/state.
+          curl --fail --silent --show-error "https://storage.googleapis.com/$BUCKET/$PREFIX/manifest.json" -o "$RUNNER_TEMP/published-manifest.json"
+          cmp "$RUNNER_TEMP/search-index/manifest.json" "$RUNNER_TEMP/published-manifest.json"
           echo "prefix=$PREFIX" >> "$GITHUB_OUTPUT"
           echo "base=https://storage.googleapis.com/$BUCKET/$PREFIX" >> "$GITHUB_OUTPUT"
           {
@@ -365,42 +353,69 @@ jobs:
             echo "read at https://storage.googleapis.com/$BUCKET/$PREFIX"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Point the site at the new prefix and commit to main
-        if: steps.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.bump_pin)
+      - name: Prepare the verified index pin and build state
+        if: steps.gate.outputs.run == 'true' && steps.publish.outcome == 'success'
         env:
           BASE: ${{ steps.publish.outputs.base }}
           PREFIX: ${{ steps.publish.outputs.prefix }}
           DATA_SHA: ${{ steps.gate.outputs.data_sha }}
+          BUILD_ID: ${{ steps.gate.outputs.build_id }}
         run: |
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/tools/point_search_index.py" \
-            --base "$BASE" --prefix "$PREFIX" --data-sha "$DATA_SHA"
+            --base "$BASE" --prefix "$PREFIX" --data-sha "$DATA_SHA" --build-id "$BUILD_ID"
+
+      - name: Commit the verified pin to main when explicitly requested
+        if: steps.gate.outputs.run == 'true' && steps.publish.outcome == 'success' && inputs.bump_pin
+        env:
+          PREFIX: ${{ steps.publish.outputs.prefix }}
+        run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add js/config.js js/global-search.js admin/config/search-index.state.json \
                   admin/config/library-status.json search_index/backlinks search_index/backlinks.json 2>/dev/null || true
           git commit -q -m "Re-index: publish search index to ${PREFIX}, refresh status and backlinks" || echo "nothing to commit"
+          PUSHED=false
           for attempt in 1 2 3; do
-            git push -q origin HEAD:main && break
-            git pull -q --rebase origin main || true
+            if git push -q origin HEAD:main; then PUSHED=true; break; fi
+            git pull -q --rebase origin main
             sleep $((attempt * 3))
           done
+          [ "$PUSHED" = true ] || { echo "::error::Pin commit could not be pushed"; exit 1; }
           echo "Search-index pin bumped to \`$PREFIX\` and committed to ShriBuddhi main (reaches Jagat with the next publish)." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Open a PR for what does belong on main (against ShriBuddhi)
-        if: steps.gate.outputs.run == 'true' && github.event_name == 'workflow_dispatch' && !inputs.bump_pin && fromJSON(inputs.open_pr)
+        if: steps.gate.outputs.run == 'true' && github.event_name == 'workflow_dispatch' && (!inputs.bump_pin || steps.publish.outcome != 'success') && inputs.open_pr
         uses: peter-evans/create-pull-request@v6
         with:
+          draft: true
+          add-paths: |
+            js/config.js
+            js/global-search.js
+            admin/config/search-index.state.json
+            admin/config/library-status.json
+            search_index/backlinks.json
+            search_index/backlinks/**
           branch: reindex/status-and-backlinks
-          title: "Re-index: library status and backlinks"
-          commit-message: "Re-index: refresh library status and backlinks"
+          title: "Re-index: verified search pin, library status and backlinks"
+          commit-message: "Re-index: refresh verified search pin, status and backlinks"
           body: |
             The search index itself is NOT here -- it is 183,187 files and
-            was published to the Cloud Storage prefix named in the job
-            summary. `appConfig.searchIndexBase` is pointed at that prefix by
-            the same run when "bump_pin" is on; otherwise set it by hand from
-            the summary.
+            has upload outcome `${{ steps.publish.outcome }}`. A successful
+            upload is named in the job summary. When the upload succeeds,
+            this PR includes the matching reader pin and build state. If the
+            upload fails, those stay unchanged and the run reports failure.
 
             What this PR carries is the part that belongs on main:
+            the verified reader configuration, build state,
             `admin/config/library-status.json` and
             `search_index/backlinks/**`.
+
+      # Preserve the useful content PR above, but never report a failed index
+      # upload as a successful re-index run or advance the published build state.
+      - name: Report index publication failure
+        if: steps.gate.outputs.run == 'true' && steps.publish.outcome != 'success'
+        run: |
+          echo "::error::Index publication failed; the reader pin and published build state were not advanced."
+          exit 1

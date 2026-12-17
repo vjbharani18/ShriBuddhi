@@ -395,11 +395,12 @@ def build(data_dir: str, out_dir: str, extra_dirs=(), commentaries=False) -> dic
     # stays on the kavya-dist branch: pass the checkout with --extra-data, and
     # core.js resolves a kavya_alankara/ grantha to the CDN when the hit is
     # opened.
+    from opaque_ids import admin_only_slug
     data_files = []
     for base in [data_dir, *extra_dirs]:
         found = []
         for root, _dirs, files in os.walk(base):
-            if "data.json" in files:
+            if "data.json" in files and not admin_only_slug(os.path.relpath(root, base).replace(os.sep, "/")):
                 found.append((base, os.path.join(root, "data.json")))
         found.sort()
         if base is not data_dir:

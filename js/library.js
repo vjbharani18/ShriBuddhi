@@ -189,8 +189,19 @@ function dgeIsSuperAdmin() {
   try { return localStorage.getItem('is_superadmin') === 'true'; }
   catch (e) { return false; }
 }
+function dgeRestrictedCollection(path) {
+  const slug = String(path || '').replace(/^\/?data\//, '');
+  return ['darshana/vedanta/dvaita/DvaitaVedantaIn',
+          'darshana/vedanta/dvaita/Anandamakaranda']
+    .some(root => slug === root || slug.startsWith(root + '/'));
+}
+
 function dgeIsAdminOnlyGrantha(g) {
-  return !!(g && g.hidden) && !dgeIsAdmin();
+  if (!g) return false;
+  if (dgeRestrictedCollection(g.path)) {
+    return !dgeIsAdmin() || !!(window.dgeGetPreviewRole && window.dgeGetPreviewRole());
+  }
+  return !!g.hidden && !dgeIsAdmin();
 }
 
 function dgeIsHiddenPath(path) {

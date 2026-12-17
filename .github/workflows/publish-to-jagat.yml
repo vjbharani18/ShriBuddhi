@@ -12,7 +12,7 @@
 #             private shelves to opaque ids, and makes ONE commit with no parent
 #   3. push:  force-pushes that commit to Jagat's `main` (see below)
 #
-# WHAT IT TOUCHES IN JAGAT: its `main` branch, and only that. Jagat's `data`
+# WHAT IT TOUCHES IN JAGAT: its `main` branch and retained rollback tags. Jagat's `data`
 # branch (search-index datasets, served over jsDelivr) shares no history with
 # main and is never written here.
 #
@@ -23,9 +23,7 @@
 # one folder, and the site is live on GitHub Pages the moment Jagat main changes.
 # It also skips the push when Jagat main already has exactly this tree.
 #
-# TODO (marked, not done): run tools/verify_no_private_provenance.py here before the
-# push. It runs in CI on every pull request, but a manual publish does not wait for CI,
-# so a provenance marker merged to main would publish. Cheap (about 40 seconds).
+# The staged public tree is checked for provenance before any remote write.
 #
 # WHAT IT NEEDS: the repository secret JAGAT_TOKEN, a token with Contents:
 # Read and write on Tribhuvanachar/Jagat. (It was BUDDHI_TOKEN; renamed.)
@@ -104,6 +102,17 @@ jobs:
             if [ -e "$p" ]; then echo "::error::$p/ is in the tree to be published"; exit 1; fi
           done
 
+      - name: Check provenance in the exact staged release
+        run: python3 tools/verify_no_private_provenance.py --strict --data "$RUNNER_TEMP/jagat"
+
+      - name: Retain release inventory for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: jagat-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/jagat/release.json
+            ${{ runner.temp }}/jagat/data/search-targets.json
+
       # Prove the write BEFORE relying on it, on dry runs too: a token that can
       # read Jagat but not push is found here, not at the last step of a release.
       # --dry-run authenticates and asks the server for permission while
@@ -139,6 +148,7 @@ jobs:
           git fetch -q --depth 1 --filter=blob:none origin main
           BUILT=$(git rev-parse 'HEAD^{tree}')
           LIVE=$(git rev-parse 'FETCH_HEAD^{tree}')
+          echo "live_commit=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
           echo "built tree: $BUILT"
           echo "Jagat main: $LIVE"
           if [ "$BUILT" = "$LIVE" ]; then
@@ -153,8 +163,15 @@ jobs:
         if: steps.mode.outputs.push == 'true' && steps.same.outputs.identical != 'true'
         env:
           JAGAT_TOKEN: ${{ secrets.JAGAT_TOKEN }}
+          LIVE_COMMIT: ${{ steps.same.outputs.live_commit }}
         run: |
+          set -euo pipefail
           test -n "$JAGAT_TOKEN" || { echo "::error::JAGAT_TOKEN is not set on this repository (Settings -> Secrets and variables -> Actions)."; exit 1; }
           cd "$RUNNER_TEMP/jagat"
-          git push --force origin HEAD:main
+          # Retain the previous public commit before replacing its parentless
+          # main. If it changed since validation, the lease refuses this push.
+          ROLLBACK="releases/previous-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git push origin "$LIVE_COMMIT:refs/tags/$ROLLBACK"
+          git push --force-with-lease="refs/heads/main:$LIVE_COMMIT" origin HEAD:refs/heads/main
+          echo "Rollback target retained: refs/tags/$ROLLBACK ($LIVE_COMMIT)" >> "$GITHUB_STEP_SUMMARY"
           echo "Pushed to ${JAGAT_REPO} main: $(git rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"

@@ -50,8 +50,11 @@ function dgeRenderWordToolsRow() {
     const call = a.arg
       ? "window." + a.handler + "(event, '" + a.arg + "')"
       : "window." + a.handler + "(event)";
-    return '<button class="tooltip-btn"' + (a.wordOnly ? ' data-word-only' : '') +
-      ' data-action-id="' + a.id + '" onpointerdown="' + call + '" title="' +
+    // Pointerdown preserves the mobile selection. Keyboard / assistive clicks
+    // have detail=0 and need an explicit click path as they have no pointerdown.
+    return '<button type="button" class="tooltip-btn"' + (a.wordOnly ? ' data-word-only' : '') +
+      ' data-action-id="' + a.id + '" onpointerdown="' + call +
+      '" onclick="if(event.detail===0){' + call + '}" title="' +
       String(a.title || '').replace(/"/g, '&quot;') + '">' + a.icon + ' ' + a.label + '</button>';
   }).join('');
 }
@@ -2731,6 +2734,10 @@ window.dgeOpenCorpusSearchForSelection = function(e) {
   if (e) e.preventDefault();
   const word = dgeLookupWordText();
   if (!word) { if (typeof showToast === 'function') showToast('Select a word first.'); return; }
+  if (!window.DGEGlobalSearch || typeof window.DGEGlobalSearch.open !== 'function') {
+    if (typeof showToast === 'function') showToast('Library search is unavailable. Reload the page and try again.');
+    return;
+  }
   dgeHideActionTooltip();
-  if (typeof window.DGEGlobalSearch === 'object' && window.DGEGlobalSearch.open) window.DGEGlobalSearch.open(word);
+  window.DGEGlobalSearch.open(word, { scope: 'all', purpose: 'occurrences' });
 };

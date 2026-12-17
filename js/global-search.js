@@ -304,6 +304,7 @@
           '<button class="dge-gs-x" id="dge-gs-x" title="Close (Esc)" aria-label="Close">✕</button>' +
         '</div>' +
         '<div class="dge-gs-scope-chips" id="dge-gs-scope-chips" hidden></div>' +
+        '<div class="dge-gs-hint" id="dge-gs-purpose" hidden></div>' +
         '<div class="dge-gs-filterbar" id="dge-gs-filterbar" style="display:none;"></div>' +
         '<div class="dge-gs-results" id="dge-gs-results"><div class="dge-gs-hint">Type a word or phrase in any script. Matching is sandhi/spelling tolerant.</div></div>' +
       '</div>';
@@ -543,6 +544,25 @@
   // drawer is hiding, which is the one leak that would make the whole
   // go-live shelf pointless.
   var gsMoves = {};
+  var gsAvailableTargets = null;
+  var gsTargetsReady = fetch(new URL('data/search-targets.json', GS_ROOT).href)
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (data) {
+      if (data && data.format === 1 && Array.isArray(data.slugs)) gsAvailableTargets = new Set(data.slugs);
+    }).catch(function () { /* Older releases do not carry an availability inventory. */ });
+
+  function gsCanonicalSlug(slug) {
+    if (typeof window.dgeUpgradeLegacySlug === 'function') return window.dgeUpgradeLegacySlug(slug);
+    // Search also runs on tools pages without core.js. Preserve the old
+    // pinned index's shelf route there until its next regeneration.
+    return String(slug || '').replace(/^DvaitaVedanta(?=\/|$)/, 'Tattvavada');
+  }
+
+  function gsTargetAllowed(slug) {
+    var canonical = gsCanonicalSlug(slug);
+    if (gsAvailableTargets && !/^id:/.test(canonical) && !gsAvailableTargets.has(canonical)) return false;
+    return dgeSearchIsAdmin() || (!dgeSearchIsAdminOnlyHit({grantha: canonical}) && !gsIsSearchHiddenHit({grantha: canonical}));
+  }
   try {
     var gsOvUrl = new URL('admin/config/library-overrides.json', GS_ROOT).href;
     // Falls back to the repo-root config/ mirror when admin/config/ 404s --
@@ -606,7 +626,7 @@
   }
 
   function gsIsSearchHiddenHit(h) {
-    var g = (h && h.grantha) || '';
+    var g = gsCanonicalSlug((h && h.grantha) || '');
     if ((gsSearchHidden || []).some(function (p) { return g === p || g.indexOf(p + '/') === 0; })) return true;
     if (typeof window.dgeIsOffShelf === 'function' && window.dgeIsOffShelf(gsDisplayPath(g))) return true;
     return false;
@@ -857,8 +877,17 @@
   // window costs no real interaction.
   var GHOST_CLICK_GUARD_MS = 600;
 
-  function open(query) {
+  function open(query, options) {
     build();
+    options = options || {};
+    if (options.scope === 'all') {
+      scopeSel = [];
+      refreshScopeRows();
+      renderScopeChips();
+    }
+    var purpose = document.getElementById('dge-gs-purpose');
+    purpose.hidden = options.purpose !== 'occurrences';
+    purpose.textContent = purpose.hidden ? '' : 'Word occurrences across the library. Text matches are not documented citations; spelling options control matching.';
     document.getElementById('dge-gs-overlay').classList.add('open');
     lastOpenAt = Date.now();
     ensureIndex();
@@ -1027,7 +1056,7 @@
 
   function go(slug, unit, hl) {
     // ?path= is the READER's contract.
-    var p = readerBase() + '?path=' + slug;
+    var p = readerBase() + '?path=' + encodeURIComponent(gsCanonicalSlug(slug));
     if (unit) p += '&jumpShloka=' + encodeURIComponent(unit);
     // core.js reads this as ?hl= (see dgeResolveQuickJumpTarget's caller) to
     // highlight the searched word/phrase on arrival -- Devanagari already,
@@ -1235,6 +1264,7 @@
     startElapsedTimer(results);
     debounce = setTimeout(function () {
       var p = ensureIndex(); if (!p) return;
+      p = Promise.all([p, window.dgeShelfConfigPromise, gsTargetsReady]).then(function (ready) { return ready[0]; });
       lastQueryDeva = queryToDevanagari(q);
       var searchStartedAt = startElapsedTimer(results); // real search work starts now, not at the first keystroke
       // Two real stages, in order: fetching the rarest trigrams' postings
@@ -1269,7 +1299,7 @@
       // dge-search.js drop them BEFORE they count against that budget, for
       // a reader who won't see them rendered anyway.
       var excludePrefixes = dgeSearchIsAdmin() ? [] : ADMIN_ONLY_GRANTHA_PREFIXES;
-      var searchOpts = Object.assign({ limit: 30, includeGranthaPrefixes: scopeSel.slice(), onProgress: onProgress, excludeGranthaPrefixes: excludePrefixes }, queryOpts(q));
+      var searchOpts = Object.assign({ limit: 30, includeGranthaPrefixes: scopeSel.slice(), onProgress: onProgress, excludeGranthaPrefixes: excludePrefixes, acceptGrantha: gsTargetAllowed }, queryOpts(q));
       // "Exact spelling only" ON (the default) routes through the word-level
       // EXACT index (dge-search.js searchExact()) -- a direct word->units
       // lookup with no shard-open budget and no candidate ties, the answer
@@ -1810,7 +1840,7 @@
     var partial = (hits || []).partial;
     var degraded = (hits || []).degraded;
     hits = (hits || []).filter(function (h) {
-      return dgeSearchIsAdmin() || (!dgeSearchIsAdminOnlyHit(h) && !gsIsSearchHiddenHit(h));
+      return gsTargetAllowed(h.grantha);
     });
     hits.partial = partial;
     hits.degraded = degraded;

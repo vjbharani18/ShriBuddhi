@@ -50,6 +50,7 @@
     document.querySelectorAll('#displayPopup .pop-item[data-selmode]').forEach(function (el) {
       el.classList.toggle('active', el.dataset.selmode === mode);
     });
+    document.dispatchEvent(new CustomEvent('dge:selection-mode', { detail: { mode: mode } }));
   }
 
   window.dgeSetSelectionMode = function (next) {
@@ -82,6 +83,8 @@
 
     var target = e.target.closest(selector);
     if (!target) return;
+    // Explicit citations retain their own navigation, even in word mode.
+    if (e.target.closest('.dge-ref[data-ref-href]')) return;
 
     // Only a plain tap on the text itself snaps the selection -- a tap on
     // something with its own real behavior *nested inside* the target
