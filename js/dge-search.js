@@ -523,7 +523,12 @@
     // (FETCH_ERR) so a later compound scan retries the chunk instead of
     // permanently treating a tenth of the vocabulary as empty.
     var p = fetchText(this.base, 'vocab/' + i + '.txt').then(function (txt) {
-      if (txt === FETCH_ERR) delete self._vocabCache[i];
+      // Every chunk declared in the manifest is required, unlike sparse
+      // per-section postings where a missing file can mean no matches.
+      if (txt === null || txt === FETCH_ERR) {
+        delete self._vocabCache[i];
+        return FETCH_ERR;
+      }
       return txt;
     });
     this._vocabCache[i] = p;
@@ -720,8 +725,7 @@
     });
   };
 
-  // `d || []` covers "no shard file" (fetchJSON resolves null on a 404).
-  // A DROPPED shard request (FETCH_ERR) resolves to an empty, `degraded`-
+  // An absent or DROPPED manifest-listed shard resolves to an empty, `degraded`-
   // marked array that is deliberately NOT cached -- one grantha whose
   // request drops still never takes the rest of the batch (Promise.all in
   // search(), below) down with it, its candidates are simply skipped by
@@ -732,8 +736,8 @@
     var self = this, g = this.granthas[gi];
     if (this._shardCache[gi]) return Promise.resolve(this._shardCache[gi]);
     return fetchJSON(this.base, g.shard).then(function (d) {
-      if (d === FETCH_ERR) { var empty = []; empty.degraded = true; return empty; }
-      self._shardCache[gi] = d || []; return self._shardCache[gi];
+      if (!Array.isArray(d)) { var empty = []; empty.degraded = true; return empty; }
+      self._shardCache[gi] = d; return d;
     });
   };
 

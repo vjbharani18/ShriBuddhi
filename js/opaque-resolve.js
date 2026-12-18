@@ -120,7 +120,7 @@
 
   /* Where an admin should be sent for this id.
    *
-   * `render.html?path=<slug>&jumpShloka=<unit>`. render.html is the reader --
+   * `render.html?path=<slug>&jumpVedicId=<unit>`. render.html is the reader --
    * it is the only page that loads js/core.js, which is what reads ?path=.
    *
    * Two wrong URLs were tried before this one, and both failed quietly
@@ -139,7 +139,7 @@
     return resolve(id).then(function (path) {
       var slug = path.replace(/^data\//, '').replace(/\/data\.json$/, '');
       var u = base() + 'render.html?path=' + encodeURIComponent(slug);
-      if (unit) u += '&jumpShloka=' + encodeURIComponent(unit);
+      if (unit != null && unit !== '') u += '&jumpVedicId=' + encodeURIComponent(unit);
       return u;
     });
   }

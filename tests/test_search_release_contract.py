@@ -128,8 +128,9 @@ console.log(JSON.stringify(['DvaitaVedanta/hidden/book','DvaitaVedanta/missing/b
 
 def test_occurrence_open_clears_previous_scope_before_query_and_resets_notice():
     result = run_node('''let scopeSel=['Tattvavada/one-book'],refresh=0,chips=0,lastOpenAt=0;
+let occurrenceMode=false, filterState={exact:true}; function dgeGsLoadExact(){return true;}
 const purpose={hidden:true,textContent:''}, overlay={classList:{add(){}}};
-const queries=[];const input={value:'',focus(){},dispatchEvent(){queries.push({query:this.value,scope:scopeSel.slice()})}};
+const queries=[];const input={value:'',focus(){},dispatchEvent(){queries.push({query:this.value,scope:scopeSel.slice(),exact:filterState.exact})}};
 const document={getElementById:id=>({'dge-gs-purpose':purpose,'dge-gs-overlay':overlay,'dge-gs-input':input}[id])};
 function build(){} function ensureIndex(){} function refreshScopeRows(){refresh++} function renderScopeChips(){chips++}
 ''' + function('open') + '''
@@ -138,8 +139,73 @@ const notice={hidden:purpose.hidden,text:purpose.textContent};
 open();
 console.log(JSON.stringify({queries,refresh,chips,notice,reset:purpose.hidden}));
 ''')
-    assert result['queries'] == [{'query': 'नारायणः', 'scope': []}]
+    assert result['queries'] == [
+        {'query': 'नारायणः', 'scope': [], 'exact': False},
+        {'query': 'नारायणः', 'scope': [], 'exact': True},
+    ]
     assert result['refresh'] == result['chips'] == 1
     assert result['notice']['hidden'] is False
     assert 'not documented citations' in result['notice']['text']
     assert result['reset'] is True
+
+
+def test_empty_exact_search_can_rerun_in_normalized_mode():
+    result = run_node('''let occurrenceMode=false, filterState={exact:true}, lastQueryDeva='राम';
+const saves=[], retries=[];
+const window={dgeGsRetry(){retries.push(filterState.exact)}};
+const bar={children:[],style:{},appendChild(x){this.children.push(x)}};
+const document={getElementById:()=>bar,createElement(){return {appendChild(b){this.chip=b}}}};
+function dgeGsSaveExact(exact){saves.push(exact)}
+function filterChip(label,active,onClick){return {label,active,onClick}}
+''' + function('appendExactControl') + function('buildFilterBar') + '''
+buildFilterBar([]);
+const chip=bar.children[0].chip;
+chip.onClick();
+occurrenceMode=true;
+bar.children.at(-1).chip.onClick();
+console.log(JSON.stringify({label:chip.label,display:bar.style.display,saves,retries}));
+''')
+    assert result == {'label': 'Exact spelling only', 'display': 'flex',
+                      'saves': [False], 'retries': [False, True]}
+
+
+def test_search_links_preserve_dotted_and_nested_passage_ids():
+    core = (ROOT / 'js/core.js').read_text(encoding='utf-8')
+    resolver = re.search(r'^function dgeResolveQuickJumpTarget\([^\n]*\) \{.*?^\}',
+                         core, re.M | re.S).group()
+    result = run_node('''const window={location:{}};
+function gsCanonicalSlug(slug){return slug.replace(/^old\\//,'current/')}
+function readerBase(){return 'https://example.test/render.html'}
+const stotraData={shlokas:{1:{vedicId:'1.2.1'},2:{unitId:'1.2',vedicId:'Chapter label'},
+  3:{unitId:'chapter',unitNo:'5'},4:{sa:'Legacy line'}}};
+const loaded=[];
+function loadShloka(id){loaded.push(id)}
+''' + function('go') + resolver + '''
+const paths=['1.2','chapter#5','4'].map(unit=>{
+  go('old/book', unit, 'राम');
+  const params=new URL(window.location.href).searchParams;
+  dgeResolveQuickJumpTarget({vedicId:params.get('jumpVedicId')});
+  return [params.get('path'),params.get('jumpVedicId'),params.get('hl')];
+});
+console.log(JSON.stringify({loaded,paths}));
+''')
+    assert result['loaded'] == [2, 3, 4]
+    assert result['paths'] == [['current/book', unit, 'राम'] for unit in ('1.2', 'chapter#5', '4')]
+
+
+def test_missing_manifest_shard_marks_search_incomplete_and_can_be_retried(tmp_path):
+    manifest = {'granthas': [{'slug': 'book', 'title': 'Book', 'shard': 'units/book.json'}],
+                'sections': ['book']}
+    (tmp_path / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+    result = run_node('''(async()=>{
+const fs=require('fs'),path=require('path'), search=require('./js/dge-search.js');
+const root=%s, idx=await search.create(root);
+const pk=require('./js/dge-normalize.js').normalizeQuery('rAma',{scheme:'slp1'}).pkey;
+idx._loadWordBucket=async()=>[{[pk]:[[0,0]]}];
+const first=await idx.searchExact('rAma',{scheme:'slp1'});
+fs.mkdirSync(path.join(root,'units'));
+fs.writeFileSync(path.join(root,'units/book.json'),JSON.stringify([{u:'1.2',s:'राम',pk,ck:pk}]));
+const retry=await idx.searchExact('rAma',{scheme:'slp1'});
+console.log(JSON.stringify({first:[first.length,first.degraded],retry:[retry[0].unit,retry.degraded]}));
+})().catch(e=>{console.error(e);process.exitCode=1});''' % json.dumps(str(tmp_path)))
+    assert result == {'first': [0, True], 'retry': ['1.2', False]}

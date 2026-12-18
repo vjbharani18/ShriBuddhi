@@ -413,7 +413,7 @@ window.DGE_VERSIONS['contextual-actions.js'] = 'v1.0 (contextual action registry
   window.dgeCtxShareAudio = function (ctx) { if (typeof window.shareShlokaAudio === 'function') window.shareShlokaAudio(shlokaIdFrom(ctx)); };
   window.dgeCtxBookmark = function (ctx) { if (typeof window.dgeBookmarkShloka === 'function') window.dgeBookmarkShloka(shlokaIdFrom(ctx)); };
 
-  window.dgeCtxOpenShabda = function () { var btn = document.querySelector('[data-word-only][onpointerdown*="dgeOpenShabdaForSelection"]'); if (btn) btn.click(); else if (typeof window.dgeOpenShabdaForSelection === 'function') window.dgeOpenShabdaForSelection(null); };
+  window.dgeCtxOpenShabda = function () { if (typeof window.dgeOpenShabdaForSelection === 'function') window.dgeOpenShabdaForSelection(null); };
   window.dgeCtxOpenDhatu = function () { if (typeof window.dgeOpenDhatuForSelection === 'function') window.dgeOpenDhatuForSelection(null); };
   window.dgeCtxSearchCorpus = function (ctx) {
     var q = (ctx && ctx.text) ? ctx.text : (typeof window.dgeRobustSelectedText === 'function' ? window.dgeRobustSelectedText() : '');

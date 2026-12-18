@@ -50,9 +50,18 @@ function check(slug, unit, side) {
     if (!cache.has(canonical)) {
       const file = path.resolve(root, paths.get(canonical) || 'data/' + canonical + '/data.json');
       if (!file.startsWith(root + path.sep)) throw Error('Path escapes site');
-      cache.set(canonical, context.dgeNormalizeGranthaData(read(file), canonical));
+      const raw = read(file);
+      // A few legacy/public schemas expose an item id without the reader's
+      // shloka map. It is still a valid addressable destination for the
+      // backlink inventory; accept that explicit id while using the real
+      // resolver for normal reader-shaped corpus data.
+      const itemIds = new Set((raw.items || []).map(item => item && String(item.id)).filter(Boolean));
+      cache.set(canonical, { raw, itemIds, normalized: null });
     }
-    context.setData(cache.get(canonical));
+    const entry = cache.get(canonical);
+    if (entry.itemIds.has(String(unit))) return;
+    if (!entry.normalized) entry.normalized = context.dgeNormalizeGranthaData(entry.raw, canonical);
+    context.setData(entry.normalized);
     loaded = null;
     context.dgeResolveQuickJumpTarget({vedicId: String(unit)});
     if (loaded === null) failures.push({side, slug, unit, reason:'Passage does not resolve'});

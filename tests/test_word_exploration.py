@@ -142,3 +142,65 @@ click({detail:0},window); const keyboardCalls=calls;
 click({detail:1},window);
 console.log(JSON.stringify({keyboardCalls,totalCalls:calls}));''')
     assert result == {'keyboardCalls': 1, 'totalCalls': 1}
+
+
+def test_shabda_exposes_nominal_and_verb_readings_from_local_indexes():
+    result = run_node(r"""
+const fs=require('fs'), vm=require('vm');
+let html='', handlers={}, occurrence;
+const link={getAttribute:()=> 'वन्दे', addEventListener:(k,fn)=>{handlers.occurrence=fn}};
+const verb={addEventListener:(k,fn)=>{handlers.verb=fn}};
+const grammar={set innerHTML(s){html=s}, querySelector:s=>s==='[data-dsm-dhatu]'?verb:null,
+  querySelectorAll:s=>s==='[data-dsm-where]'?[link]:[]};
+const dictionary={isConnected:true,innerHTML:'',querySelector:()=>null};
+const body={querySelector:s=>s==='[data-dsm-grammar]'?grammar:dictionary};
+const window={lastSelectedText:'“व॒न्\u200dदे”',openModal(){},
+  DGEGlobalSearch:{open:(...args)=>{occurrence=args}},
+  dgeKoshaQuick:async()=>({perDict:[{slug:'fixture',items:[{senses:[{gloss:'attested form'}]}]}]})};
+const document={addEventListener(){},getElementById:id=>id==='dgeShabdaModalBody'?body:null};
+const fetch=async path=>({ok:true,json:async()=>JSON.parse(fs.readFileSync(path,'utf8'))});
+const context=vm.createContext({window,document,fetch,setTimeout,clearTimeout});
+vm.runInContext(fs.readFileSync('js/ai.js','utf8'),context);
+vm.runInContext('dgeHideActionTooltip=()=>{}; dgeEnsureShabdaModal=()=>{};',context);
+(async()=>{
+  await window.dgeOpenShabdaForSelection();
+  handlers.occurrence({preventDefault(){}});
+  console.log(JSON.stringify({html, dictionary:dictionary.innerHTML, occurrence, hasVerbButton:!!handlers.verb}));
+})();
+""")
+    assert 'वन्दा' in result['html']
+    assert 'dsm-hl' in result['html']
+    assert result['hasVerbButton']
+    assert 'attested form' in result['dictionary']
+    assert result['occurrence'] == ['वन्दे', {'scope': 'all', 'purpose': 'occurrences'}]
+
+
+def test_shabda_phrase_looks_up_dictionaries_per_word_in_selection_order():
+    result = run_node(r"""
+const fs=require('fs'), vm=require('vm');
+const seen=[];
+const form=()=>({textContent:''}), dictionary=()=>({isConnected:true,innerHTML:'',querySelector:()=>null});
+const sections=Array.from({length:2},()=>{
+  const f=form(), d=dictionary(), b={addEventListener(){}};
+  return {f,d,querySelector:s=>({'[data-dsm-form]':f,'[data-dsm-dictionary]':d,'[data-dsm-details]':b}[s])};
+});
+const body={innerHTML:'',querySelectorAll:s=>s==='[data-dsm-phrase-word]'?sections:[]};
+const window={lastSelectedText:'वन्दे, रामम् वन्दे ।',openModal(){},dgeKoshaQuick:async word=>{
+  seen.push(word);
+  return {perDict:[{slug:'fixture',items:[{senses:[{gloss:'entry for '+word}]}]}]};
+}};
+const document={addEventListener(){},getElementById:id=>id==='dgeShabdaModalBody'?body:null};
+const fetch=async path=>({ok:true,json:async()=>JSON.parse(fs.readFileSync(path,'utf8'))});
+const context=vm.createContext({window,document,fetch,setTimeout,clearTimeout});
+vm.runInContext(fs.readFileSync('js/ai.js','utf8'),context);
+vm.runInContext('dgeHideActionTooltip=()=>{}; dgeEnsureShabdaModal=()=>{};',context);
+(async()=>{
+  await window.dgeOpenShabdaForSelection();
+  console.log(JSON.stringify({html:body.innerHTML,seen,rows:sections.map(s=>[s.f.textContent,s.d.innerHTML])}));
+})();
+""")
+    assert result['seen'] == ['वन्दे', 'रामम्']
+    assert result['html'].index('वन्दे') < result['html'].index('रामम्')
+    assert 'वन्दा' in result['rows'][0][0]
+    assert 'entry for वन्दे' in result['rows'][0][1]
+    assert 'entry for रामम्' in result['rows'][1][1]

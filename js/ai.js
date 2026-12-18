@@ -31,14 +31,13 @@ function dgeLangInstruction() {
 // contextually. That is also not happening"). Confirmed the tooltip itself
 // was never actually failing to appear (verified live: a real selection
 // correctly shows it) -- the real gap was that #wordToolsRow's word-level
-// grammar tools (Shabda/Dhatu/Sandhi/Samasa) showed up identically whether
+// grammar tools (Dhatu/Sandhi/Samasa) showed up identically whether
 // the reader had selected a single word or dragged across a whole phrase,
 // even though every one of those tools does a lookup that is only
 // meaningful for exactly one word (a declension table, a dhatupatha root
 // search, a per-word sandhi split) -- tapping any of them on a multi-word
 // selection was a dead end, not a helpful contextual option. "Search
-// Library" (corpus search) is left showing for both, since searching a
-// phrase is perfectly reasonable.
+// Library" (corpus search) and Shabda work on phrases too.
 // The row is built from config.js's WORD_ACTIONS rather than the hand-written
 // markup it used to be, so which tools a reader is offered is configuration:
 // a global admin default plus a per-device override, with the paid ones
@@ -1485,14 +1484,22 @@ function dgeSelectedWordText() {
 // identity function and behaviour is exactly what it was.
 function dgeLookupWordText() {
   const word = dgeSelectedWordText();
-  if (!word || typeof window.dgeToDevanagariWord !== 'function') return word;
   // Multi-word selections are transliterated word by word: Sanscript handles a
   // whole string, but the Tamil/Bengali candidate resolution below is per word.
-  return word.split(/(\s+)/).map(function (piece) {
-    return /\s/.test(piece) ? piece : (window.dgeToDevanagariWord(piece) || piece);
-  }).join('') || word;
+  return dgeCleanLookupText(word).split(/\s+/).map(function (piece) {
+    if (typeof window.dgeToDevanagariWord !== 'function') return piece;
+    return window.dgeToDevanagariWord(piece) || piece;
+  }).join(' ');
 }
 window.dgeLookupWordText = dgeLookupWordText;
+
+function dgeCleanLookupText(text) {
+  return String(text || '').normalize('NFC')
+    .replace(/[॒॑᳐-᳿\u200b-\u200d\ufeff]/g, '')
+    .replace(/[।॥,;:!?"“”()[\]{}]+/g, ' ')
+    .replace(/(?:^|\s)['‘’]+|['‘’]+(?=\s|$)/g, ' ')
+    .trim();
+}
 function dgeHideActionTooltip() {
   const tooltip = document.getElementById('actionTooltip');
   if (tooltip) tooltip.style.display = 'none';
@@ -1520,12 +1527,14 @@ function dgeHideActionTooltip() {
 // renders its real step-by-step derivation inline too, not just a link to
 // go read it elsewhere -- see dgeRenderShabdaKrt below.
 const DGE_SHABDA_MODAL_ID = 'dgeShabdaModal';
-let DGE_SHABDA_CACHE = null; // the parsed shabdapatha item list, fetched once per page load
+let DGE_SHABDA_CACHE = null; // shared in-flight or completed full-list request
 const DGE_KRT_NAME = { kta:'क्त', ktavatu:'क्तवतु', ktvA:'क्त्वा', tumun:'तुमुन्', Satf:'शतृ', SAnac:'शानच्', tavya:'तव्य', anIyar:'अनीयर्', yat:'यत्', Rvul:'ण्वुल्', tfc:'तृच्', lyuw:'ल्युट्' };
 const DGE_KRT_NAME_EN = { kta:'past passive participle', ktavatu:'past active participle', ktvA:'absolutive', tumun:'infinitive', Satf:'present participle, parasmaipada', SAnac:'present participle, ātmanepada', tavya:'gerundive', anIyar:'gerundive', yat:'gerundive', Rvul:'agent noun', tfc:'agent noun', lyuw:'action noun' };
 const DGE_VIBHAKTI = ["प्रथमा","द्वितीया","तृतीया","चतुर्थी","पञ्चमी","षष्ठी","सप्तमी","सम्बोधनम्"];
 
-function dgeShabdaEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+function dgeShabdaEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
 
 // Shared by every "instant word-tool" modal (Śabda, Dhātu, and any future
 // one) -- a single class-scoped stylesheet rather than one copy per modal
@@ -1622,32 +1631,41 @@ function dgeFetchShabdaData(word) {
     if (!DGE_SHABDA_SHARDS[name]) {
       DGE_SHABDA_SHARDS[name] =
         fetch('data/vedanga/vyakarana/shabdapatha/by_akshara/' + name)
-          .then(r => r.ok ? r.json() : null)
-          .then(d => d ? (d.items || []) : null)
-          .catch(() => null);
+          .then(dgeReadShabdaItems)
+          .catch(() => { delete DGE_SHABDA_SHARDS[name]; return null; });
     }
     return DGE_SHABDA_SHARDS[name].then(items =>
       items !== null ? items : dgeFetchShabdaData());
   }
-  if (DGE_SHABDA_CACHE) return Promise.resolve(DGE_SHABDA_CACHE);
-  return fetch('data/vedanga/vyakarana/shabdapatha/data.json')
-    .then(r => r.ok ? r.json() : { items: [] })
-    .then(d => { DGE_SHABDA_CACHE = d.items || []; return DGE_SHABDA_CACHE; })
-    .catch(() => { DGE_SHABDA_CACHE = []; return DGE_SHABDA_CACHE; });
+  if (!DGE_SHABDA_CACHE) {
+    DGE_SHABDA_CACHE = fetch('data/vedanga/vyakarana/shabdapatha/data.json')
+      .then(dgeReadShabdaItems)
+      .catch(error => { DGE_SHABDA_CACHE = null; throw error; });
+  }
+  return DGE_SHABDA_CACHE;
 }
 let DGE_SHABDA_SHARDS = null;
+
+function dgeReadShabdaItems(response) {
+  if (!response.ok) throw new Error('Śabdapāṭha data unavailable');
+  return response.json().then(data => {
+    if (!Array.isArray(data && data.items)) throw new Error('Invalid Śabdapāṭha data');
+    return data.items;
+  });
+}
 
 // Same exact-cell reverse lookup as shabda.js's findFormLocation, kept as
 // its own small copy since shabda.js's version lives inside that page's
 // own closure and this page (index.html) doesn't load shabda.js at all.
 function dgeFindShabdaForm(items, surface) {
-  const target = String(surface || '').trim();
+  const target = dgeCleanLookupText(surface);
+  if (!target) return null;
   for (let i = 0; i < items.length; i++) {
     const cells = String(items[i].forms || '').split(';');
     for (let c = 0; c < cells.length && c < 24; c++) {
       const variants = (cells[c] || '').split('-');
       for (let v = 0; v < variants.length; v++) {
-        if (variants[v].trim() === target) return { item: items[i], cellIndex: c };
+        if (variants[v].trim().normalize('NFC') === target) return { item: items[i], cellIndex: c };
       }
     }
   }
@@ -1706,12 +1724,12 @@ function dgeShabdaWhereElseLink(surface) {
   return '<a class="dsm-full-link" href="#" data-dsm-where="' + dgeShabdaEsc(surface) + '">🔍 साहित्ये अन्यत्र — search library ↗</a>';
 }
 function dgeShabdaWireWhereElse(body) {
-  const a = body.querySelector('[data-dsm-where]');
-  if (!a) return;
-  a.addEventListener('click', function (e) {
-    e.preventDefault();
-    if (typeof closeModal === 'function') closeModal(DGE_SHABDA_MODAL_ID);
-    window.DGEGlobalSearch.open(a.getAttribute('data-dsm-where'));
+  body.querySelectorAll('[data-dsm-where]').forEach(function (a) {
+    a.addEventListener('click', function (e) {
+      e.preventDefault();
+      if (typeof closeModal === 'function') closeModal(DGE_SHABDA_MODAL_ID);
+      window.DGEGlobalSearch.open(a.getAttribute('data-dsm-where'), { scope: 'all', purpose: 'occurrences' });
+    });
   });
 }
 
@@ -1839,7 +1857,7 @@ function dgeShabdaNotFoundHtml(surface) {
     dgeShabdaWhereElseLink(surface);
 }
 
-function dgeShabdaExactHtml(it, cellIndex) {
+function dgeShabdaExactHtml(it, cellIndex, surface) {
   const krtTag = (it.krt || '').split(',').filter(Boolean)
     .map(k => DGE_KRT_NAME[k] || k).join(', ');
   let h = '<div class="dsm-word deva">' + dgeShabdaEsc(it.word) + '</div>' +
@@ -1855,7 +1873,7 @@ function dgeShabdaExactHtml(it, cellIndex) {
   // dgeWireShabdaSubantaSteps, called once this string is actually in the DOM.
   h += '<div id="dsmSteps"></div>';
   h += '<a class="dsm-full-link" href="vyakarana/shabda.html#' + dgeShabdaEsc(it.id) + '" target="_blank">View in full शब्दपाठः browser ↗</a>';
-  h += dgeShabdaWhereElseLink(it.word);
+  h += dgeShabdaWhereElseLink(surface);
   return h;
 }
 
@@ -2036,9 +2054,10 @@ function dgeLocalSandhiRowsHtml(splits) {
     function half(text, src) {
       const cls = 'dge-sandhi-piece' + (src ? ' dge-src-' + src : '');
       const tip = DGE_SANDHI_SRC_TITLE[src] || '';
-      return '<span class="' + cls + '"' + (tip ? ' title="' + dgeShabdaEsc(tip) + '"' : '') +
-        (src === 'v' ? ' data-sandhi-dhatu="' + dgeShabdaEsc(text) + '" role="button" tabindex="0"' : '') +
-        '>' + dgeShabdaEsc(text) + '</span>';
+      const label = dgeShabdaEsc(text);
+      if (src === 'v') return '<button type="button" class="' + cls + '" title="' + dgeShabdaEsc(tip) +
+        '" data-sandhi-dhatu="' + label + '">' + label + '</button>';
+      return '<span class="' + cls + '"' + (tip ? ' title="' + dgeShabdaEsc(tip) + '"' : '') + '>' + label + '</span>';
     }
     return '<div class="dsm-sandhi-row deva">' + half(s.a, s.sa) +
       ' <span class="dge-sandhi-plus">+</span> ' + half(s.b, s.sb) + '</div>';
@@ -2052,10 +2071,9 @@ function dgeWireSandhiDhatuTaps(box) {
   if (!box) return;
   box.querySelectorAll('[data-sandhi-dhatu]').forEach(function (el) {
     el.addEventListener('click', function () {
-      const w = el.dataset.sandhiDhatu;
-      const prev = window.dgeSelectedWordText;
-      window.dgeSelectedWordText = function () { return w; };
-      try { window.dgeOpenDhatuForSelection(null); } finally { window.dgeSelectedWordText = prev; }
+      const overlay = box.closest('.modal-overlay');
+      if (overlay && typeof closeModal === 'function') closeModal(overlay.id);
+      dgeOpenDhatuWord(el.dataset.sandhiDhatu);
     });
   });
 }
@@ -2108,7 +2126,7 @@ function dgeKoshaPanelHtml(word) {
       h += '<div class="dsm-kosha-entry"><b>' + dgeShabdaEsc(name) + '</b> — ' + dgeShabdaEsc(trimmed) + '</div>';
     });
     if (q.perDict.length > shown.length) {
-      h += '<button class="btn-sm dsm-kosha-more" id="dsmKoshaMore" data-word="' + dgeShabdaEsc(word) + '">See ' +
+      h += '<button type="button" class="btn-sm dsm-kosha-more" data-word="' + dgeShabdaEsc(word) + '">See ' +
         (q.perDict.length - shown.length) + ' more कोश (' + q.perDict.length + ' total) →</button>';
     }
     return h;
@@ -2129,7 +2147,7 @@ function dgeWireShabdaReportMissing(body, word) {
   });
 }
 function dgeWireShabdaKoshaMore(body) {
-  const more = body.querySelector('#dsmKoshaMore');
+  const more = body.querySelector('.dsm-kosha-more');
   if (more) more.addEventListener('click', function () {
     if (typeof window.dgeOpenKosha === 'function') window.dgeOpenKosha(more.dataset.word);
   });
@@ -2143,16 +2161,60 @@ function dgeWireShabdaKoshaMore(body) {
 // `myReq` against the current window.dgeShabdaReqSeq first, so only the
 // MOST RECENTLY opened word's response is ever allowed to render.
 window.dgeShabdaReqSeq = window.dgeShabdaReqSeq || 0;
-window.dgeOpenShabdaForSelection = function(e) {
-  if (e) e.preventDefault();
-  const word = dgeLookupWordText();
-  if (!word) { if (typeof showToast === 'function') showToast('Select a word first.'); return; }
-  dgeHideActionTooltip();
+function dgeRenderShabdaKosha(word, box, request) {
+  if (!box || typeof window.dgeKoshaQuick !== 'function') return Promise.resolve();
+  return dgeWithTimeout(dgeKoshaPanelHtml(word), 8000, '').then(function (html) {
+    if (request !== window.dgeShabdaReqSeq || !box.isConnected) return;
+    box.innerHTML = html || '<p class="dsm-sub">No dictionary entries available for this spelling.</p>';
+    dgeWireShabdaKoshaMore(box);
+  });
+}
+
+// The phrase panel gives each distinct word its own dictionary results and a
+// way into the complete single-word grammar lookup.
+function dgeOpenShabdaPhrase(words, body, request) {
+  const unique = Array.from(new Set(words));
+  body.innerHTML = unique.map(function (word) {
+    return '<section data-dsm-phrase-word><h4 class="dsm-word deva">' + dgeShabdaEsc(word) + '</h4>' +
+      '<p class="dsm-sub" data-dsm-form>Looking up the form…</p>' +
+      '<button type="button" class="btn-sm" data-dsm-details>Look up grammar</button>' +
+      dgeShabdaWhereElseLink(word) + '<div data-dsm-dictionary></div></section>';
+  }).join('');
+  dgeShabdaWireWhereElse(body);
+  const sections = Array.from(body.querySelectorAll('[data-dsm-phrase-word]'));
+  sections.forEach(function (section, i) {
+    section.querySelector('[data-dsm-details]').addEventListener('click', function () { dgeOpenShabdaWord(unique[i]); });
+  });
+  // A whole verse can contain many words. Limit parallel dictionary lookups
+  // while preserving reading order and stop once the user opens another word.
+  let next = 0;
+  async function lookupNext() {
+    while (request === window.dgeShabdaReqSeq && next < sections.length) {
+      const i = next++;
+      const word = unique[i], section = sections[i];
+      const form = section.querySelector('[data-dsm-form]');
+      await Promise.all([
+        dgeFetchShabdaData(word).then(function (items) {
+          const loc = dgeFindShabdaForm(items, word);
+          if (request !== window.dgeShabdaReqSeq) return;
+          form.textContent = loc ? 'Listed nominal form of ' + loc.item.word : 'No exact nominal form in Śabdapāṭha.';
+        }).catch(function () { form.textContent = 'Śabdapāṭha data could not be loaded.'; }),
+        dgeRenderShabdaKosha(word, section.querySelector('[data-dsm-dictionary]'), request)
+      ]);
+    }
+  }
+  return Promise.all(Array.from({length: Math.min(4, sections.length)}, lookupNext));
+}
+
+function dgeOpenShabdaWord(word) {
   dgeEnsureShabdaModal();
   window.openModal(DGE_SHABDA_MODAL_ID);
   const myReq = ++window.dgeShabdaReqSeq;
   const body = document.getElementById('dgeShabdaModalBody');
-  body.innerHTML = '<div class="dsm-loading">खोजयति… searching “' + dgeShabdaEsc(word) + '”…</div>';
+  body.innerHTML = '<div data-dsm-grammar><div class="dsm-loading">Searching “' + dgeShabdaEsc(word) + '”…</div></div>' +
+    '<div data-dsm-dictionary></div>';
+  const grammar = body.querySelector('[data-dsm-grammar]');
+  dgeRenderShabdaKosha(word, body.querySelector('[data-dsm-dictionary]'), myReq);
 
   // Fallback chain, each step Promise<string|null>: the fixed शब्दपाठः
   // declension table (curated) -> a kṛdanta derivation (curated) -> Vidyut's
@@ -2167,10 +2229,18 @@ window.dgeOpenShabdaForSelection = function(e) {
   // derive from, so the final .then() below knows whether to wire the
   // tap-a-cell-for-its-derivation behaviour once the string it built is
   // actually in the DOM.
-  let exactMatch = null, compoundMatch = null;
-  dgeFetchShabdaData(word).then(function (items) {
+  let exactMatch = null, compoundMatch = null, missingShabdaData = false;
+  const nominal = dgeFetchShabdaData(word).catch(function () { missingShabdaData = true; return []; });
+  const verbal = dgeWithTimeout(dgeFindDhatuFormHits(word), 5000, []);
+  return Promise.all([nominal, verbal]).then(function ([items, verbs]) {
     const loc = dgeFindShabdaForm(items, word);
-    if (loc) { exactMatch = loc; return dgeShabdaExactHtml(loc.item, loc.cellIndex); }
+    const verbLink = verbs.length ? '<p><button type="button" class="btn-sm" data-dsm-dhatu>View verb form in Dhātu →</button></p>' : '';
+    if (loc) {
+      exactMatch = loc;
+      const note = verbLink ? '<div class="dsm-sub">This spelling also occurs as a verb.</div>' + verbLink : '';
+      return note + dgeShabdaExactHtml(loc.item, loc.cellIndex, word);
+    }
+    if (verbLink) return '<div class="dsm-word deva">' + dgeShabdaEsc(word) + '</div>' + verbLink + dgeShabdaWhereElseLink(word);
     const cp = word.codePointAt(0).toString(16).toLowerCase().padStart(4, '0');
     return fetch('data/vedanga/vyakarana/prakriya/krtindex/' + cp + '.json')
       .then(r => r.ok ? r.json() : null)
@@ -2199,28 +2269,36 @@ window.dgeOpenShabdaForSelection = function(e) {
         return dgeShabdaCompoundHtml(word, hit);
       }).catch(() => null);
     })
-    .then(function (html) { return html || dgeShabdaNotFoundHtml(word); })
+    .then(function (html) {
+      if (html) return html;
+      if (missingShabdaData) return '<div class="dsm-empty">Śabdapāṭha data could not be loaded. Try the lookup again.</div>' + dgeShabdaWhereElseLink(word);
+      return dgeShabdaNotFoundHtml(word);
+    })
     .then(function (mainHtml) {
       if (myReq !== window.dgeShabdaReqSeq) return; // a newer word was opened meanwhile -- this response is stale
-      body.innerHTML = mainHtml;
-      dgeWireShabdaReportMissing(body, word);
-      dgeShabdaWireWhereElse(body);
-      if (exactMatch) dgeWireShabdaSubantaSteps(body, exactMatch.item, exactMatch.cellIndex);
-      else if (compoundMatch) dgeWireShabdaSubantaSteps(body, compoundMatch.item, compoundMatch.cellIndex);
-      // कोश (dictionary results, from a separate CDN-hosted repo) loads
-      // independently and appends itself once ready -- never blocks the
-      // primary content above, which a reader wants to see immediately
-      // even when कोश itself is slow or briefly unreachable. A hung
-      // fetch there is a real possibility (CDN hiccup, offline reader),
-      // not just a test artifact, so it is capped rather than left to
-      // run indefinitely.
-      dgeWithTimeout(dgeKoshaPanelHtml(word), 8000, '').then(function (koshaHtml) {
-        if (myReq !== window.dgeShabdaReqSeq) return;
-        if (!koshaHtml || !body.isConnected) return;
-        body.insertAdjacentHTML('beforeend', koshaHtml);
-        dgeWireShabdaKoshaMore(body);
+      grammar.innerHTML = mainHtml;
+      dgeWireShabdaReportMissing(grammar, word);
+      dgeShabdaWireWhereElse(grammar);
+      dgeWireSandhiDhatuTaps(grammar);
+      const dhatu = grammar.querySelector('[data-dsm-dhatu]');
+      if (dhatu) dhatu.addEventListener('click', function () {
+        if (typeof closeModal === 'function') closeModal(DGE_SHABDA_MODAL_ID);
+        dgeOpenDhatuWord(word);
       });
+      if (exactMatch) dgeWireShabdaSubantaSteps(grammar, exactMatch.item, exactMatch.cellIndex);
+      else if (compoundMatch) dgeWireShabdaSubantaSteps(grammar, compoundMatch.item, compoundMatch.cellIndex);
     });
+}
+
+window.dgeOpenShabdaForSelection = function(e) {
+  if (e) e.preventDefault();
+  const words = dgeLookupWordText().split(/\s+/).filter(word => /[\p{L}]/u.test(word));
+  if (!words.length) { if (typeof showToast === 'function') showToast('Select a word first.'); return; }
+  dgeHideActionTooltip();
+  if (words.length === 1) return dgeOpenShabdaWord(words[0]);
+  dgeEnsureShabdaModal();
+  window.openModal(DGE_SHABDA_MODAL_ID);
+  return dgeOpenShabdaPhrase(words, document.getElementById('dgeShabdaModalBody'), ++window.dgeShabdaReqSeq);
 };
 
 // Dedicated Sandhi word-tool: real Vidyut split first (own modal, sutra
@@ -2343,9 +2421,7 @@ function dgeShowDhatuNotFound(body, surface) {
   if (tryShabda) tryShabda.addEventListener('click', function (e) {
     e.preventDefault();
     if (typeof closeModal === 'function') closeModal(DGE_DHATU_MODAL_ID);
-    const prev = window.dgeSelectedWordText;
-    window.dgeSelectedWordText = function () { return surface; };
-    try { window.dgeOpenShabdaForSelection(null); } finally { window.dgeSelectedWordText = prev; }
+    dgeOpenShabdaWord(surface);
   });
 }
 
@@ -2545,13 +2621,17 @@ window.dgeOpenDhatuForSelection = function(e) {
   const word = dgeLookupWordText();
   if (!word) { if (typeof showToast === 'function') showToast('Select a word first.'); return; }
   dgeHideActionTooltip();
+  return dgeOpenDhatuWord(word);
+};
+
+function dgeOpenDhatuWord(word) {
   dgeEnsureDhatuModal();
   window.openModal(DGE_DHATU_MODAL_ID);
   const myReq = ++window.dgeDhatuReqSeq;
   const body = document.getElementById('dgeDhatuModalBody');
   body.innerHTML = '<div class="dsm-loading">खोजयति… searching “' + dgeShabdaEsc(word) + '”…</div>';
 
-  dgeFindDhatuFormHits(word).then(function (hits) {
+  return dgeFindDhatuFormHits(word).then(function (hits) {
     if (myReq !== window.dgeDhatuReqSeq) return; // a newer word was opened meanwhile
     if (!hits.length) {
       // Nothing matched the written form, so try peeling an upasarga off it.
@@ -2600,7 +2680,7 @@ window.dgeOpenDhatuForSelection = function(e) {
       }
     });
   });
-};
+}
 
 // Renders one candidate root and, above it, the row of roots to switch
 // between. Each chip carries the root's own अर्थ, which is the whole point:

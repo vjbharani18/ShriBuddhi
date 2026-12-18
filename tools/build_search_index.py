@@ -373,7 +373,15 @@ def safe_trigram_filename(tg: str) -> str:
     return safe_component(_UNSAFE_TG_CHARS.sub("_", tg) or "_")
 
 
-def build(data_dir: str, out_dir: str, extra_dirs=(), commentaries=False) -> dict:
+def build(data_dir: str, out_dir: str, extra_dirs=(), commentaries=False, public_root=None) -> dict:
+    if public_root is not None:
+        from opaque_ids import load as load_ids, needs_id_slug
+        from publish_clean_repo import is_stage_excluded_dir
+
+        if extra_dirs or os.path.realpath(data_dir) != os.path.realpath(os.path.join(public_root, "data")):
+            raise ValueError("Public search must read only the publication source's data directory")
+        opaque_routes = load_ids(public_root)["by_path"]
+
     schemas = load_schemas(data_dir)
     os.makedirs(os.path.join(out_dir, "units"), exist_ok=True)
     os.makedirs(os.path.join(out_dir, "postings"), exist_ok=True)
@@ -399,7 +407,10 @@ def build(data_dir: str, out_dir: str, extra_dirs=(), commentaries=False) -> dic
     data_files = []
     for base in [data_dir, *extra_dirs]:
         found = []
-        for root, _dirs, files in os.walk(base):
+        for root, dirs, files in os.walk(base):
+            if public_root is not None:
+                dirs[:] = [d for d in dirs if not is_stage_excluded_dir(
+                    os.path.relpath(os.path.join(root, d), public_root))]
             if "data.json" in files and not admin_only_slug(os.path.relpath(root, base).replace(os.sep, "/")):
                 found.append((base, os.path.join(root, "data.json")))
         found.sort()
@@ -408,14 +419,22 @@ def build(data_dir: str, out_dir: str, extra_dirs=(), commentaries=False) -> dic
         data_files.extend(found)
 
     for base, path in data_files:
+        source_slug = grantha_slug(base, path)
+        slug = source_slug
+        if public_root is not None and needs_id_slug(slug):
+            # These works can be searched by opaque ID under the existing
+            # publication policy. A work without an assigned ID cannot ship.
+            oid = opaque_routes.get("data/" + slug)
+            if not oid:
+                continue
+            slug = "id:" + oid
         try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
         except Exception as e:
             print(f"  ! skip {path}: {e}", file=sys.stderr)
             continue
-        slug = grantha_slug(base, path)
-        category = category_of(slug)
+        category = category_of(source_slug)
         schema_name = data.get("schema") or (
             "stotra_text" if "shlokas" in data else "generic")
         pfield = primary_field(schemas, schema_name)
@@ -424,7 +443,7 @@ def build(data_dir: str, out_dir: str, extra_dirs=(), commentaries=False) -> dic
         if not units:
             continue
         gi = len(granthas)
-        title = (data.get("metadata", {}) or {}).get("title") or slug.split("/")[-1]
+        title = (data.get("metadata", {}) or {}).get("title") or source_slug.split("/")[-1]
         unit_rows = []
         for uid, dev_text, refs in units:
             clean = clean_devanagari(dev_text)
@@ -493,14 +512,14 @@ def build(data_dir: str, out_dir: str, extra_dirs=(), commentaries=False) -> dic
             continue
 
         # write per-grantha unit shard
-        shard_name = slug.replace("/", "__") + ".json"
+        shard_name = slug.replace("/", "__").replace(":", "_") + ".json"
         with open(os.path.join(out_dir, "units", shard_name),
                   "w", encoding="utf-8") as f:
             json.dump(unit_rows, f, ensure_ascii=False, separators=(",", ":"))
 
         granthas.append({
             "gi": gi, "slug": slug, "title": title, "schema": schema_name,
-            "category": category_of(slug), "units": len(unit_rows),
+            "category": category, "units": len(unit_rows),
             "populated": True, "shard": f"units/{shard_name}",
         })
         stats["granthas"] += 1
@@ -649,8 +668,9 @@ def main():
                     metavar="DIR",
                     help="another data root to index, slugged relative to "
                          "itself (e.g. a kavya-dist checkout)")
+    ap.add_argument("--public-root", metavar="REPO", help="apply publication exclusions and opaque IDs from this checkout")
     args = ap.parse_args()
-    stats = build(args.data, args.out, args.extra_data, args.commentaries)
+    stats = build(args.data, args.out, args.extra_data, args.commentaries, args.public_root)
     print("Index built. Stats:")
     for k, v in stats.items():
         print(f"  {k:18} {v}")

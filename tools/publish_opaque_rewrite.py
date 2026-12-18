@@ -61,9 +61,11 @@ def build_map(root: str) -> dict:
     """
     ids = load_ids(root)["by_path"]
     pairs = {slug_of(p): i for p, i in ids.items()}
-    # The tree roots themselves, so a bare shelf reference is covered too.
-    for t in STRUCTURE_PRIVATE:
-        pairs.setdefault(slug_of(t), "tree" + str(abs(hash(t)) % 10 ** 6))
+    # Bare shelf references also need replacing. These placeholders are not
+    # published work IDs. Keep them stable across builds so a different
+    # Python hash seed cannot cause a spurious release.
+    for i, tree in enumerate(STRUCTURE_PRIVATE, start=1):
+        pairs.setdefault(slug_of(tree), f"tree{i}")
     return dict(sorted(pairs.items(), key=lambda kv: -len(kv[0])))
 
 

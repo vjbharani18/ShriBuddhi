@@ -529,8 +529,8 @@ window.FEATURE_FLAGS = FEATURE_FLAGS;
    --------------------------------------------------------------------------- */
 const WORD_ACTIONS = [
   { id: 'shabda', icon: '🔤', label: 'Shabda', handler: 'dgeOpenShabdaForSelection',
-    wordOnly: true, powered: 'own', enabled: true,
-    title: 'Declension table and dictionary results for this word' },
+    wordOnly: false, powered: 'own', enabled: true,
+    title: 'Look up declensions and dictionary entries for each selected word' },
   { id: 'dhatu', icon: '📚', label: 'Dhātu', handler: 'dgeOpenDhatuForSelection',
     wordOnly: true, powered: 'own', enabled: true,
     title: 'Find the root this form comes from and show its derivation' },

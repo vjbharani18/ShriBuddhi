@@ -171,7 +171,7 @@ jobs:
           # Retain the previous public commit before replacing its parentless
           # main. If it changed since validation, the lease refuses this push.
           ROLLBACK="releases/previous-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          git push origin "$LIVE_COMMIT:refs/tags/$ROLLBACK"
-          git push --force-with-lease="refs/heads/main:$LIVE_COMMIT" origin HEAD:refs/heads/main
+          git push --atomic --force-with-lease="refs/heads/main:$LIVE_COMMIT" origin \
+            "$LIVE_COMMIT:refs/tags/$ROLLBACK" HEAD:refs/heads/main
           echo "Rollback target retained: refs/tags/$ROLLBACK ($LIVE_COMMIT)" >> "$GITHUB_STEP_SUMMARY"
           echo "Pushed to ${JAGAT_REPO} main: $(git rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"

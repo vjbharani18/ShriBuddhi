@@ -1,6 +1,6 @@
 # The built corpus-search index goes to the Cloud Storage bucket this project
-# already has (js/config.js's storageBucket), under a prefix named for the data
-# commit it was built from. What carries real, reviewable content
+# already has (js/config.js's storageBucket), under an immutable prefix tied to
+# the build inputs. What carries real, reviewable content
 # (library-status.json, backlinks) still goes to ShriBuddhi's own main as a PR, same as
 # every other relocated content workflow.
 #
@@ -41,7 +41,7 @@ on:
   workflow_dispatch:
     inputs:
       open_pr:
-        description: "Open a PR with the refreshed index (off = commit straight to a branch you can inspect)"
+        description: "Open a draft PR with refreshed backlinks, status and any verified index pin"
         required: true
         default: true
         type: boolean
@@ -120,7 +120,7 @@ jobs:
           set -euo pipefail
           # Build into an empty directory so removed units and old shards
           # cannot survive from the committed workshop index.
-          ARGS=(--data data --out "$RUNNER_TEMP/search-index")
+          ARGS=(--data data --out "$RUNNER_TEMP/search-index" --public-root .)
           [ "${{ inputs.commentaries }}" = "true" ] && ARGS+=(--commentaries)
           # tools/, not the repo root -- and PYTHONPATH because the script
           # imports search_toolkit_pkg, which sits at the root rather than
@@ -128,7 +128,10 @@ jobs:
           # at the Kavya fetch above.
           PYTHONPATH="$PWD" python3 tools/build_search_index.py "${ARGS[@]}"
           cp "$RUNNER_TEMP/search-build.json" "$RUNNER_TEMP/search-index/build.json"
-          cp "$RUNNER_TEMP/search-index/backlinks.json" search_index/backlinks.json
+          # The flat file is a workshop intermediate. The public reader uses
+          # only the per-work shards and should never see private source paths.
+          mv "$RUNNER_TEMP/search-index/backlinks.json" search_index/backlinks.json
+          python3 tools/shard_backlinks.py --public
 
       - name: Refresh library status snapshot
         if: steps.gate.outputs.run == 'true'

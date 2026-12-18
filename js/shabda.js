@@ -467,7 +467,11 @@
   // box is left populated so the reader can still search manually if they
   // want to, rather than being force-fed a guess.
   function showNotFound(surface){
-    $("#sh-search").value=surface||"";
+    // An unmatched deep-linked form must not leave the active q= filter in
+    // place, otherwise the warning is followed by an empty list and the page
+    // looks as if Śabdapāṭha has no entries.
+    $("#sh-search").value="";
+    state.q="";
     recompute();
     state.page=0;
     render();
@@ -587,7 +591,15 @@
       var form0=sp.get("form"), q0=sp.get("q");
       if(form0 && openByForm(form0)) return; // exact-form deep link resolved; opened above
       if(form0){ tryKrtFallback(form0); return; } // may itself be async; renders its own state either way
-      if(q0){ state.q=q0; $("#sh-search").value=q0; }
+      if(q0){
+        state.q=q0; $("#sh-search").value=q0;
+        recompute();
+        if(!state.view.length){
+          var compound = findCompoundFinalMatch(q0);
+          if(compound) showCompoundMatch(q0, compound); else showNotFound(q0);
+          return;
+        }
+      }
       recompute();
       var h0=hashId();
       if(h0 && state.all.some(function(x){return x.id===h0;})){ openById(h0); }

@@ -23,6 +23,7 @@ are the only data files carrying references[].target. Adding targets to more
 texts and rerunning build_search_index.py widens this with no change here.
 """
 
+import argparse
 import collections
 import json
 import os
@@ -34,18 +35,30 @@ SRC = os.path.join(INDEX, 'backlinks.json')
 OUT = os.path.join(INDEX, 'backlinks')
 
 
-def _granthas_present():
+def _granthas_present(public=False):
     """Slugs that actually have a data.json under data/. A backlink target
     is only useful if the reader can open it."""
     data = os.path.join(REPO, 'data')
     held = set()
+    if public:
+        from publish_clean_repo import is_stage_excluded_dir
+        from unpublished_trees import is_unpublished
+
     for root, dirs, files in os.walk(data):
+        if public:
+            dirs[:] = [d for d in dirs if not (
+                is_stage_excluded_dir(os.path.relpath(os.path.join(root, d), REPO)) or
+                is_unpublished(os.path.relpath(os.path.join(root, d), REPO))
+            )]
         if 'data.json' in files:
             held.add(os.path.relpath(root, data).replace(os.sep, '/'))
     return held
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
+    parser.add_argument('--public', action='store_true', help='keep links between works served publicly')
+    args = parser.parse_args(argv)
     if not os.path.exists(SRC):
         print(f'no backlinks at {SRC}', file=sys.stderr)
         return 1
@@ -85,7 +98,7 @@ def main():
     # written out in full under "odd", so the compression never loses a case.
     shards = collections.defaultdict(lambda: {'sources': [], 'units': {}, 'odd': {}})
     pointers = 0
-    held = _granthas_present()
+    held = _granthas_present(args.public)
     dropped = collections.Counter()
     for key, entries in backlinks.items():
         cited, _, unit = key.partition('#')

@@ -1260,7 +1260,10 @@ document.addEventListener('DOMContentLoaded', () => {
   // normalized, at the end of initApp() below.
   const jumpVedicId = urlParams.get('jumpVedicId') || abbrevVedicId;
   const jumpShloka = urlParams.get('jumpShloka') || abbrevShloka;
-  window._dgeJumpTarget = jumpVedicId ? { vedicId: jumpVedicId } : (jumpShloka ? { shlokaNumber: parseInt(jumpShloka, 10) } : null);
+  window._dgeJumpTarget = jumpVedicId ? { vedicId: jumpVedicId }
+    : !jumpShloka ? null
+    : /^\d+$/.test(jumpShloka) ? { shlokaNumber: parseInt(jumpShloka, 10) }
+    : { vedicId: jumpShloka }; // Older search links put raw unit IDs in this parameter.
 
   // ?hl= — the word/phrase a reader just searched for (global-search.js's
   // go(), and library.js's own quick-jump), in Devanagari. Reported live:
@@ -1732,7 +1735,7 @@ function dgeResolveQuickJumpTarget(target) {
     // jumpVedicId target silently matched the first shloka in the array
     // instead of the one actually named. Non-numeric vedicIds now compare
     // as plain trimmed strings instead.
-    const DOTTED_NUMERIC = /^[\d.]+$/;
+    const DOTTED_NUMERIC = /^\d+(?:\.\d+)*$/;
     const normalize = s => {
       s = String(s).trim();
       return DOTTED_NUMERIC.test(s) ? s.split('.').map(p => parseInt(p, 10)).join('.') : s;
@@ -1743,16 +1746,6 @@ function dgeResolveQuickJumpTarget(target) {
       const vid = stotraData.shlokas[k].vedicId;
       return vid && normalize(vid) === wanted;
     });
-    // A PARTIAL dotted id names a group, not a verse ("1.1" is Ṛgveda
-    // sūkta 1.1; "3" is adhyāya 3): land on its first verse, i.e. the first
-    // shloka whose id continues the prefix. (7 Sep 2026: "rv1.1" used to
-    // resolve to nothing and leave the reader on its last-read verse.)
-    if (!targetId && DOTTED_NUMERIC.test(wanted)) {
-      targetId = keys.find(k => {
-        const vid = stotraData.shlokas[k].vedicId;
-        return vid && normalize(vid).indexOf(wanted + '.') === 0;
-      });
-    }
     // Data-side unit ids (SM7:23 ...) aren't dotted numbers and aren't the
     // display reference -- match them exactly against the id each shloka
     // now carries. For a nested grantha this lands on the chapter's first
@@ -1763,13 +1756,19 @@ function dgeResolveQuickJumpTarget(target) {
       const hash = String(target.vedicId).indexOf('#');
       const unitWanted = hash >= 0 ? String(target.vedicId).slice(0, hash) : String(target.vedicId);
       const verseWanted = hash >= 0 ? String(target.vedicId).slice(hash + 1) : null;
-      const inUnit = keys.filter(k => stotraData.shlokas[k].unitId === unitWanted);
+      const inUnit = keys.filter(k => {
+        const id = stotraData.shlokas[k].unitId;
+        return id != null && String(id) === unitWanted;
+      });
       if (inUnit.length) {
         if (verseWanted !== null) {
           targetId = inUnit.find(k => String(stotraData.shlokas[k].unitNo) === verseWanted);
           // Positional references are valid only for an entirely unnumbered
           // unit. Never turn a missing numbered verse into a different verse.
-          const unnumbered = inUnit.every(k => stotraData.shlokas[k].unitNo == null);
+          const unnumbered = inUnit.every(k => {
+            const n = stotraData.shlokas[k].unitNo;
+            return n == null || n === '';
+          });
           if (!targetId && unnumbered && /^[1-9]\d*$/.test(verseWanted)) {
             targetId = inUnit[Number(verseWanted) - 1];
           }
@@ -1778,6 +1777,20 @@ function dgeResolveQuickJumpTarget(target) {
         }
       }
     }
+    // A partial dotted citation such as Ṛgveda 1.1 names a group. Check
+    // explicit data IDs first so a matching chapter prefix cannot take
+    // priority over an exact search result.
+    if (!targetId && DOTTED_NUMERIC.test(wanted)) {
+      targetId = keys.find(k => {
+        const vid = stotraData.shlokas[k].vedicId;
+        return vid && normalize(vid).indexOf(wanted + '.') === 0;
+      });
+    }
+    // Legacy shlokas dictionaries use their numeric keys as source IDs and
+    // have no explicit unitId for those entries.
+    if (!targetId && /^\d+$/.test(wanted) &&
+        Object.prototype.hasOwnProperty.call(stotraData.shlokas, wanted) &&
+        !stotraData.shlokas[wanted].unitId) targetId = wanted;
   }
 
   // loadShloka, NOT playShloka (1 Sep 2026, project-lead report): arriving

@@ -49,7 +49,7 @@ from opaque_ids import private_names
 # `firebase-hosting.json` goes with it: deploy configuration, whose ignore list names
 # private-side directories that do not exist publicly. deploy-firebase-hosting.yml
 # copies it into the checkout at deploy time.
-EXCLUDE_DIRS = (".git", ".github", ".claude", "docs", "admin", "tools", "firebase",
+EXCLUDE_DIRS = (".git", ".github", ".claude", ".cache", ".idea", "docs", "admin", "tools", "firebase",
                 "node_modules", ".pytest_cache", "__pycache__")
 
 # Paths that must NOT be pruned by bare name anywhere in the tree (unlike
@@ -144,19 +144,20 @@ STALE_NAMES = ("tribhuvanachar.github.io", "Tribhuvanachar/buddhi",
 TEXT_SUFFIXES = (".js", ".html", ".json", ".css", ".md", ".txt", ".xml", ".yml", ".yaml")
 
 
+def is_stage_excluded_dir(path: str) -> bool:
+    """Workshop-only directory policy, shared with the public search build."""
+    rel = path.replace(os.sep, "/")
+    return any(part in EXCLUDE_DIRS for part in rel.split("/")) or any(
+        rel == rule or rel.startswith(rule + "/") for rule in EXCLUDE_RELATIVE_DIRS
+    )
+
+
 def walk(source: str):
     """Every file that would be published, relative to the source root."""
     for root, dirs, files in os.walk(source):
-        dirs[:] = [d for d in dirs if d not in EXCLUDE_DIRS]
-        # Prune the trees that never publish. Pruned here rather than filtered
-        # per-file so os.walk does not descend 393 directories to throw them
-        # all away, and pruned by RELATIVE PATH because EXCLUDE_DIRS matches a
-        # basename anywhere in the tree -- which would be wrong for these.
-        dirs[:] = [d for d in dirs
-                   if not is_unpublished(os.path.relpath(os.path.join(root, d), source))]
-        dirs[:] = [d for d in dirs
-                   if os.path.relpath(os.path.join(root, d), source).replace(os.sep, "/")
-                   not in EXCLUDE_RELATIVE_DIRS]
+        # Prune exclusions before walking large workshop-only data trees.
+        paths = [(d, os.path.relpath(os.path.join(root, d), source)) for d in dirs]
+        dirs[:] = [d for d, rel in paths if not (is_stage_excluded_dir(rel) or is_unpublished(rel))]
         for name in files:
             if name in EXCLUDE_FILES:
                 continue

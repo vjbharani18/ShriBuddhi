@@ -66,6 +66,7 @@
     try { localStorage.setItem(EXACT_STORAGE_KEY, v ? '1' : '0'); } catch (e) { /* ignore */ }
   }
   var filterState = { type: 'all', categories: {}, siddhanta: {}, keyword: '', exact: dgeGsLoadExact() };
+  var occurrenceMode = false;
   // Single canonical label source (24 Aug 2026 UI/UX pass): both the
   // category filter-chip row AND the corpus-scope dropdown used to carry
   // their OWN hardcoded label maps -- one mostly-Devanagari, one entirely
@@ -377,7 +378,10 @@
     sectionBtn.addEventListener('click', function (e) {
       e.stopPropagation();
       sectionPop.classList.toggle('show');
-      if (sectionPop.classList.contains('show')) ensureIndex();
+      if (sectionPop.classList.contains('show')) {
+        var loading = ensureIndex();
+        if (loading) loading.catch(function () {});
+      }
     });
     document.getElementById('dge-gs-scope-all').addEventListener('click', function () {
       clearScope();
@@ -643,7 +647,8 @@
         // unrelated error on top of the real one.
         var el = document.getElementById('dge-gs-results');
         if (el) {
-          el.innerHTML = '<div class="dge-gs-hint">Could not load the search index at "' + INDEX_BASE + '". Generate it with build_search_index.py and commit search_index/.</div>';
+          el.innerHTML = '<div class="dge-gs-hint">The search index could not be loaded. ' +
+            '<button type="button" class="dge-gs-chip" onclick="window.dgeGsRetry()">Try again</button></div>';
         }
         throw e;
       });
@@ -880,23 +885,28 @@
   function open(query, options) {
     build();
     options = options || {};
+    var wasExact = filterState.exact;
+    occurrenceMode = options.purpose === 'occurrences';
+    filterState.exact = occurrenceMode ? false : dgeGsLoadExact();
     if (options.scope === 'all') {
       scopeSel = [];
       refreshScopeRows();
       renderScopeChips();
     }
     var purpose = document.getElementById('dge-gs-purpose');
-    purpose.hidden = options.purpose !== 'occurrences';
+    purpose.hidden = !occurrenceMode;
     purpose.textContent = purpose.hidden ? '' : 'Word occurrences across the library. Text matches are not documented citations; spelling options control matching.';
     document.getElementById('dge-gs-overlay').classList.add('open');
     lastOpenAt = Date.now();
-    ensureIndex();
     var input = document.getElementById('dge-gs-input');
     if (query && typeof query === 'string') {
       input.value = query;
-      // onType is debounced against typing; dispatching the event it already
-      // listens for keeps one code path for "the query changed".
+    }
+    if (input.value.trim() && (query || wasExact !== filterState.exact || options.scope === 'all')) {
       input.dispatchEvent(new Event('input'));
+    } else {
+      var warmup = ensureIndex();
+      if (warmup) warmup.catch(function () {});
     }
     setTimeout(function () { input.focus(); }, 30);
   }
@@ -1057,7 +1067,7 @@
   function go(slug, unit, hl) {
     // ?path= is the READER's contract.
     var p = readerBase() + '?path=' + encodeURIComponent(gsCanonicalSlug(slug));
-    if (unit) p += '&jumpShloka=' + encodeURIComponent(unit);
+    if (unit != null && unit !== '') p += '&jumpVedicId=' + encodeURIComponent(unit);
     // core.js reads this as ?hl= (see dgeResolveQuickJumpTarget's caller) to
     // highlight the searched word/phrase on arrival -- Devanagari already,
     // same script the reader's own text is in, so it can be matched against
@@ -1083,6 +1093,7 @@
   // matching that same convention -- the row itself is already the click
   // target to open it (see renderRows()'s own row.onclick).
   function taxonomyCrumbsHtml(grantha, title) {
+    grantha = gsCanonicalSlug(grantha);
     // An opaque id is not a path and must not be split into one. Walking it
     // would produce a single crumb reading "id:q7m4k2px", and linking that
     // crumb would send a reader to a library path that does not exist. What
@@ -1235,7 +1246,7 @@
   }
   window.dgeGsRunCompound = function () {
     var p = ensureIndex(); if (!p) return;
-    p.then(function (idx) { runCompound(idx); });
+    p.then(function (idx) { runCompound(idx); }).catch(function () {});
   };
 
   // Re-fires the current query in place -- wired to the "Try again"
@@ -1276,7 +1287,9 @@
       // reports its own real "done of total" underneath the label. A stale
       // callback from a query the reader has since replaced finds its
       // elements already gone (results redrawn) and is a no-op.
+      var mySeq = searchSeq;
       var onProgress = function (stage, done, total) {
+        if (mySeq !== searchSeq) return;
         var label = results.querySelector('.dge-gs-searching-label');
         var bar = results.querySelector('.dge-gs-progress-bar');
         if (!label || !bar) return;
@@ -1324,7 +1337,6 @@
       //     (no word buckets exist to consult), never as a silent
       //     different-looking substitute.
       var useExact = filterState.exact;
-      var mySeq = searchSeq;
       var indexHasWords = function (idx) {
         var m = (idx && idx.manifest) || {};
         return !!(m.wordBucketDeepen || m.vocabChunks);
@@ -1385,6 +1397,7 @@
          }
        })
        .catch(function () {
+         if (mySeq !== searchSeq) return;
          clearElapsedTimer();
          // ensureIndex()'s own catch already writes a specific "could not
          // load the index" message and only fires on that one failure --
@@ -1468,6 +1481,17 @@
     return '<div class="dge-gs-hint dge-gs-elapsed-note">' + (zeroHits ? 'Searched' : 'Found') + ' in ' + s + '.</div>';
   }
 
+  function searchIncompleteHtml() {
+    if (!lastHits) return '';
+    var note = lastHits.degraded
+      ? '<div class="dge-gs-hint">Some parts of the search index could not be loaded. Matches may be missing. ' +
+        '<button type="button" class="dge-gs-chip" onclick="window.dgeGsRetry()">Search again</button></div>'
+      : '';
+    if (lastHits.partial) note += '<div class="dge-gs-hint">The search checked only the strongest candidates. ' +
+      'Choose a smaller scope or try a more specific phrase to look for more matches.</div>';
+    return note;
+  }
+
   function renderRows(hits, q, emptyMessage) {
     var box = document.getElementById('dge-gs-results');
     if (!hits || !hits.length) {
@@ -1476,39 +1500,20 @@
       // shard budget entirely (see dge-search.js's note on `partial`), and
       // adding a second word genuinely fixes that — so say it.
       var msg = esc(emptyMessage || 'No matches.');
-      if (lastHits && lastHits.partial && !emptyMessage) {
-        msg += ' The search could not sweep the whole library for this — a single long word matches too much of it faintly. Adding one more word from the same line usually finds it.';
+      if (lastHits && (lastHits.partial || lastHits.degraded)) {
+        msg = 'No matches in the results checked.';
       } else if (!emptyMessage && filterState.exact) {
-        // A clean empty EXACT answer is exhaustive for whole words and
-        // compound-initial forms (dge-search.js searchExact's partial=
-        // false contract) -- so instead of a bare "No matches." that
-        // reads like a shrug, say what would genuinely widen the net.
-        msg += ' The word does not occur with this exact spelling as a whole or compound-initial word. If the spelling here may differ (sandhi, a variant form, a typo), turn off "Exact spelling only" above to search with tolerance.';
+        msg = 'No exact spelling matches found. Turn off “Exact spelling only” to search for near matches.';
       }
-      box.innerHTML = elapsedNoteHtml(true) + '<div class="dge-gs-hint">' + msg + '</div>' + compoundFooterHtml();
+      box.innerHTML = elapsedNoteHtml(true) + '<div class="dge-gs-hint">' + msg + '</div>' +
+        searchIncompleteHtml() + compoundFooterHtml();
       return;
     }
-    // A common word matches most of the corpus; the search stops after the
-    // best few dozen granthas rather than opening all of them. Say so, so a
-    // reader does not take a capped list for the whole of it.
-    var note = elapsedNoteHtml(false)
-      // A degraded run found real hits but KNOWS it lost fetches along
-      // the way -- present what arrived, but never as the full answer
-      // (the run-to-run inconsistency the project lead reported was
-      // exactly these silently-passed-off partial runs).
-      + (lastHits && lastHits.degraded
-        ? '<div class="dge-gs-hint">⚠ The connection hiccuped mid-search — some matches may be missing from this list. ' +
-          '<button type="button" class="dge-gs-chip" onclick="window.dgeGsRetry()">Search again</button></div>'
-        : '')
-      + (lastHits && lastHits.partial
-        ? '<div class="dge-gs-hint">Best matches — the search stopped after the' +
-          ' strongest few dozen texts rather than opening the whole library.' +
-          ' A longer phrase narrows it.</div>'
-        : '');
+    var note = elapsedNoteHtml(false) + searchIncompleteHtml();
     box.innerHTML = note + hits.map(function (h) {
       // h.unit is a raw source-importer id (unit_0370, SM10:121, a verse
-      // number...) -- real navigation state (kept in data-unit, below, for
-      // go()/jumpShloka), but not something a reader needs to see, and the
+        // number...) -- real navigation state (kept in data-unit, below, for
+        // go()/jumpVedicId), but not something a reader needs to see, and the
       // project lead has separately asked that the app's own internal
       // references not surface the original source's own numbering
       // verbatim in the UI. No longer shown in the row itself.
@@ -1634,25 +1639,6 @@
       emptyMsg = exactActive
         ? 'No exact spelling matches among these results — try turning off "Exact spelling only" to see near matches too.'
         : 'No results match these filters.';
-      // Reported live: कान्ताय genuinely occurs verbatim in Sumadhva Vijaya
-      // (confirmed directly against the published index), but an UNSCOPED
-      // search for it never opens that grantha's shard at all -- its own
-      // interior trigrams are shared by ~48,000 units corpus-wide, so the
-      // shard-open budget (dge-search.js's MAX_SHARDS/MAX_EXACT_SHARDS,
-      // needed to keep a common query fast) is spent on other, arbitrarily-
-      // tied candidates first. lastHits.partial (dge-search.js's own
-      // "the sweep wasn't exhaustive" flag) is exactly the signal that this
-      // happened -- scoping to one section (the picker next to the input)
-      // searches only that section's much smaller candidate pool, so the
-      // SAME exact match the unscoped sweep never reached opens in under a
-      // second. Only worth saying when nothing is scoped yet and there's
-      // somewhere narrower to go.
-      if (exactActive && !out.length && lastHits.partial && !scopeSel.length) {
-        emptyMsg += ' A search across the whole library can miss a real match' +
-          ' buried in a very common word’s ties — narrowing the scope' +
-          ' (the "Everything" picker above: tick a section, a work, or even' +
-          ' one sarga) searches those texts directly and usually finds it.';
-      }
     }
     renderRows(out, lastQuery, emptyMsg);
     var fc = document.getElementById('dge-gs-fcount');
@@ -1668,6 +1654,21 @@
     return b;
   }
 
+  function appendExactControl(bar, hits) {
+    if (!lastQueryDeva) return;
+    var row = document.createElement('div');
+    row.className = 'dge-gs-frow';
+    row.appendChild(filterChip('Exact spelling only', filterState.exact, function () {
+      filterState.exact = !filterState.exact;
+      if (!occurrenceMode) dgeGsSaveExact(filterState.exact);
+      buildFilterBar(hits);
+      // Exact and normalized searches use different indexes. Filtering the
+      // old rows could hide matches, but it could never retrieve new ones.
+      window.dgeGsRetry();
+    }));
+    bar.appendChild(row);
+  }
+
   // Rebuilds the filter bar's chip set from the CURRENT unfiltered result
   // set every time a new search completes -- a stale chip from the
   // previous query (a category with zero hits this time) would just be
@@ -1675,8 +1676,12 @@
   // actually contains rather than every category the corpus could ever have.
   function buildFilterBar(hits) {
     var bar = document.getElementById('dge-gs-filterbar');
-    if (!hits || !hits.length) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
     bar.innerHTML = '';
+    if (!hits || !hits.length) {
+      bar.style.display = lastQueryDeva ? 'flex' : 'none';
+      appendExactControl(bar, hits);
+      return;
+    }
     bar.style.display = 'flex';
 
     // Counts must reflect what the reader can actually SEE under the
@@ -1767,17 +1772,7 @@
     // shown when there's an actual Devanagari form of the query to check
     // against (see applyFilters()'s own guard) -- a dead toggle that can
     // never filter anything would just be confusing chrome.
-    if (lastQueryDeva) {
-      var exactRow = document.createElement('div');
-      exactRow.className = 'dge-gs-frow';
-      exactRow.appendChild(filterChip('Exact spelling only', filterState.exact, function () {
-        filterState.exact = !filterState.exact;
-        dgeGsSaveExact(filterState.exact);
-        buildFilterBar(hits);
-        applyFilters();
-      }));
-      bar.appendChild(exactRow);
-    }
+    appendExactControl(bar, hits);
 
     // Row 5: keyword refine + a live "N of M shown" count.
     var kwRow = document.createElement('div');
@@ -1853,12 +1848,11 @@
     // one result set -- so it persists across searches, same as the
     // scheme/section pickers already do.
     filterState = { type: 'all', categories: {}, siddhanta: {}, keyword: '', exact: filterState.exact };
+    buildFilterBar(hits);
     if (!hits || !hits.length) {
-      document.getElementById('dge-gs-filterbar').style.display = 'none';
       renderRows([], q);
       return;
     }
-    buildFilterBar(hits);
     applyFilters();
   }
 
@@ -1881,7 +1875,10 @@
       var conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
       if (conn && (conn.saveData || /2g/.test(conn.effectiveType || ''))) return;
     } catch (e) { /* navigator.connection isn't universally supported -- proceed as normal */ }
-    var run = function () { ensureIndex(); };
+    var run = function () {
+      var loading = ensureIndex();
+      if (loading) loading.catch(function () {});
+    };
     if (typeof window.requestIdleCallback === 'function') {
       window.requestIdleCallback(run, { timeout: 5000 });
     } else {

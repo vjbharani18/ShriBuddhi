@@ -436,7 +436,12 @@
       // in; opening it prefilled is the whole "where else does this occur"
       // feature, rather than a second index that would drift from it.
       if (window.DGEGlobalSearch && typeof window.DGEGlobalSearch.open === 'function') {
-        window.DGEGlobalSearch.open(w);
+        // Occurrence lookup is exploratory: allow the search engine's
+        // Sanskrit-aware normalized/fuzzy path to find inflected and
+        // sandhi-related forms. The reader's ordinary search preference may
+        // be exact-only, but applying that here made double-clicked words
+        // report "no occurrences" whenever the stored spelling differed.
+        window.DGEGlobalSearch.open(w, { scope: 'all', purpose: 'occurrences' });
       }
       return;
     }

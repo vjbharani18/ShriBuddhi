@@ -10,14 +10,20 @@ import subprocess
 import sys
 
 
+BUILD_INPUTS = (
+    "data", "search_toolkit_pkg", "admin/config/opaque_ids.json",
+    "tools/build_search_index.py", "tools/publish_clean_repo.py",
+    "tools/opaque_ids.py", "tools/unpublished_trees.py", "tools/shard_backlinks.py",
+)
+
+
 def identity(root, commentaries=False):
     def git(*args):
         return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
     inputs = {
         "format": 1,
-        "objects": {path: git("rev-parse", "HEAD:" + path) for path in
-                    ("data", "tools/build_search_index.py", "search_toolkit_pkg")},
+        "objects": {path: git("rev-parse", "HEAD:" + path) for path in BUILD_INPUTS},
         "options": {"commentaries": bool(commentaries)},
         "python": f"{sys.version_info.major}.{sys.version_info.minor}",
     }

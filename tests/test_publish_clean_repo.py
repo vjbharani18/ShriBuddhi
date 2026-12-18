@@ -1,7 +1,6 @@
 """publish_clean_repo.py: one commit, no parent, and an honest scan."""
 
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,7 +13,9 @@ import publish_clean_repo as publish  # noqa: E402
 
 class Fixture(unittest.TestCase):
     def setUp(self):
-        self.root = tempfile.mkdtemp()
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = scratch.name
         self.src = os.path.join(self.root, "site")
         self.out = os.path.join(self.root, "clean")
         for rel, text in (
@@ -22,6 +23,8 @@ class Fixture(unittest.TestCase):
             ("js/app.js", "// reads BrahmaBuddhi through the gate\n"),
             ("data/ok.json", '{"sa":"धर्मः"}'),
             (".claude/settings.json", "{}"),
+            (".cache/build.json", "{}"),
+            (".idea/workspace.xml", "<workspace/>"),
             ("docs/HANDOFF.md", "internal"),
             ("tools/build.py", "print(1)"),
             ("CLAUDE.md", "instructions"),
@@ -35,10 +38,8 @@ class Fixture(unittest.TestCase):
         ):
             full = os.path.join(self.src, rel)
             os.makedirs(os.path.dirname(full), exist_ok=True)
-            open(full, "w").write(text)
-
-    def tearDown(self):
-        shutil.rmtree(self.root)
+            with open(full, "w", encoding="utf-8") as handle:
+                handle.write(text)
 
 
 class WhatGetsPublished(Fixture):
@@ -46,7 +47,7 @@ class WhatGetsPublished(Fixture):
         published = {rel for _, rel in publish.walk(self.src)}
         self.assertIn("index.html", published)
         self.assertIn("data/ok.json", published)
-        for excluded in (".claude/settings.json", "docs/HANDOFF.md",
+        for excluded in (".claude/settings.json", ".cache/build.json", ".idea/workspace.xml", "docs/HANDOFF.md",
                          "tools/build.py", "CLAUDE.md"):
             self.assertNotIn(excluded, published, excluded)
 
